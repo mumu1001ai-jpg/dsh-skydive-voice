@@ -1,0 +1,28 @@
+# Local speech models (downloaded by scripts/setup.ps1)
+/models/
+
+# Python / local runtime
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Local plugin runtime data, logs, caches
+/data/
+/logs/
+/debug_output/
+/.uv-cache/
+/.npm/
+npm-debug.log*
+
+# Build and package artifacts
+/dist/
+*.tgz
+*.zip
+
+# Credentials / OS junk
+.npmrc
+npm.txt
+.DS_Store
+Thumbs.db

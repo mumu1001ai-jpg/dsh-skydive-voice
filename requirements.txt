@@ -1,0 +1,13 @@
+# Windows 10/11 x64, Python 3.11+ (tested with Python 3.13).
+sherpa-onnx>=2.0.4
+numpy>=2.0
+sounddevice>=0.5.6
+soundfile>=0.14.0
+psutil>=7.0.0
+pyautogui>=0.9.54
+pyperclip>=1.8.2
+uiautomation>=2.0.20
+pycaw>=20240210
+comtypes>=1.4
+aec-audio-processing==1.0.1
+PyAudioWPatch==0.2.12.9

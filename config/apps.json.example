@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "红果短剧": {
+      "exe": "C:\\Path\\To\\HongGuoShortPlay.exe",
+      "process": "HongGuoShortPlay.exe",
+      "titles": ["红果短剧", "红果免费短剧"]
+    },
+    "My Chat App": {
+      "shortcut": "C:\\Users\\me\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\My Chat.lnk",
+      "process": "MyChat.exe",
+      "titles": ["My Chat"]
+    }
+  }
+}

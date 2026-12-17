@@ -1,0 +1,70 @@
+{
+  "name": "dsh-skydive-voice",
+  "version": "0.1.0",
+  "description": "Skydive-style Windows voice control with selectable local X-ASR models, acoustic media-source isolation (WASAPI loopback plus WebRTC AEC), foreground current-tag music routing, a window-following cursor, long-term conversational memory, service lifecycle, speech-text overlay, and rule or DSH-model Windows actions.",
+  "license": "MIT",
+  "author": "mumu1001ai-jpg",
+  "homepage": "https://github.com/mumu1001ai-jpg/dsh-skydive-voice#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mumu1001ai-jpg/dsh-skydive-voice.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mumu1001ai-jpg/dsh-skydive-voice/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "voice-control",
+    "windows",
+    "speech-recognition",
+    "x-asr",
+    "webrtc-aec"
+  ],
+  "type": "module",
+  "os": ["win32"],
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "docs",
+    "scripts",
+    "config",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+    "LICENSE",
+    "LICENSE-APACHE-2.0.txt",
+    "requirements.txt"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check client.js && node --check lib/planner.js"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}
