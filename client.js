@@ -57,6 +57,16 @@ window.__ModuleLoader__.load({
         'service.errorTitle': '服务错误',
         'tag.label': '当前标签：{name}',
         'tag.unknown': '未识别',
+        'tag.programTitle': '程序标签',
+        'tag.programLabel': '程序标签：{name}',
+        'tag.programLocked': '已锁定 · {name}',
+        'tag.programLockedTarget': '已锁定 · {name}（对象：{target}）',
+        'tag.programUnlocked': '未锁定（跟随前台：{foreground}）',
+        'tag.programHint': '后续指令默认在当前程序标签内执行，除非说“打开浏览器”“打开网易云”等切换程序才更新。',
+        'tag.clear': '清除标签',
+        'tag.presetWechat': '微信',
+        'tag.presetNetease': '网易云音乐',
+        'tag.presetBrowser': '浏览器',
         'display.title': '显示与唤醒',
         'display.showTranscript': '显示识别文字',
         'display.showTranscriptHint': '关闭后，页面、悬浮窗和历史不显示识别文字、输入指令和回复；状态与操作数量仍保留。这里只控制显示，长记忆由下方“长记忆”开关控制。',
@@ -77,15 +87,44 @@ window.__ModuleLoader__.load({
         'asr.pending': '已选择 {model}；重启服务后生效。',
         'asr.restart': '重启服务并生效',
         'asr.restarting': '正在重启…',
-        'asr.unavailable': '未安装',
+        'asr.unavailable': '未安装 / 未导入',
         'asr.custom': 'config.modelDir 固定了识别模型：{name}',
-        'asr.customHint': '移除 modelDir 配置后，可在这里从内置模型中选择。',
+        'asr.customHint': '移除 modelDir 配置后，可在这里从内置模型或本地导入的大模型中选择。',
         'asr.model.fast': '极速 · X-ASR 160 ms',
         'asr.model.fastHint': '最低延迟，适合短指令；实时字幕约每 160 ms 更新。',
         'asr.model.balanced': '平衡 · X-ASR 480 ms',
         'asr.model.balancedHint': '官方基准错误率低于 160 ms，实时字幕约每 480 ms 更新。',
-        'asr.model.refine': '最准确 · 流式 160 ms + 离线整句重识别（默认）',
+        'asr.model.refine': '最准确（纯 CPU）· 流式 160 ms + 离线整句重识别（默认）',
         'asr.model.refineHint': '实时字幕用 160 ms 模型，说完后用离线 X-ASR 重识别整句；最终结果更准，本机测试中离线重识别约 0.1 s。',
+        'asr.model.qwen3_1_7b': '增强大模型 · Qwen3-ASR-1.7B（INT8 / Q8 量化）',
+        'asr.model.qwen3_1_7bHint': '160 ms 实时预览 + 本地 GPU 整句重识别（max_new_tokens=128）；复杂场景错误率较 480 ms 降约 35%，支持 22 种中文方言与中英混说。',
+        'asr.model.qwen3_0_6b': '轻量大模型 · Qwen3-ASR-0.6B（FP16 / Q8）',
+        'asr.model.qwen3_0_6bHint': '160 ms 实时预览 + 本地 GPU 整句重识别（max_new_tokens=128）；速度最快、显存极省，支持 22 种中文方言与中英混说。',
+        'asr.model.glm_nano': '桌面短句大模型 · GLM-ASR-Nano-2512（Audio FP16 + LLM Q8_0）',
+        'asr.model.glm_nanoHint': '160 ms 实时预览 + 本地 GPU 整句重识别（max_new_tokens=128）；针对桌面轻声/耳语、键盘噪音与粤语口音专项优化。',
+        'asr.specTitle': '模型能力与显存预估（切换前参考）',
+        'asr.specGain': '能力提升',
+        'asr.specLatency': '预计延迟',
+        'asr.specAccuracy': '参考正确率',
+        'asr.specSize': '模型大小',
+        'asr.specVram': '显存占用',
+        'asr.specMaxTokens': '短句上限',
+        'asr.specMaxTokensValue': 'max_new_tokens = {tokens}（桌面短句限制，防止尾音幻觉并压缩 KV 显存）',
+        'asr.optionalTitle': '可选高精度语音大模型（支持本地路径导入）',
+        'asr.optionalHint': '先查看下方能力提升、延迟、正确率、体积与显存占用，再导入本地模型目录（默认支持 D:\\voicellm）并选用。',
+        'asr.importRootLabel': '一键扫描导入本地模型目录',
+        'asr.importRootPlaceholder': '例如：D:\\voicellm',
+        'asr.importScan': '扫描并导入',
+        'asr.importing': '正在导入…',
+        'asr.importOne': '导入路径',
+        'asr.importPathPlaceholder': '输入模型目录或 .gguf 路径，例如 D:\\voicellm\\...',
+        'asr.imported': '已导入 · {detail}',
+        'asr.notImported': '未导入',
+        'asr.useModel': '选用此模型',
+        'asr.usingModel': '已选中',
+        'asr.importOk': '已导入 {count} 个本地模型。',
+        'asr.importNone': '该目录中暂未扫描到可用的 GGUF+mmproj 或 Transformers 模型文件。',
+        'asr.previewLabel': '查看参数',
         'command.title': '直接输入',
         'command.placeholder': '输入一句普通话指令，例如：打开网易云音乐播放音乐',
         'command.send': '执行',
@@ -211,6 +250,16 @@ window.__ModuleLoader__.load({
         'service.errorTitle': 'Service error',
         'tag.label': 'Current tag: {name}',
         'tag.unknown': 'Unidentified',
+        'tag.programTitle': 'Program tag',
+        'tag.programLabel': 'Program tag: {name}',
+        'tag.programLocked': 'Locked · {name}',
+        'tag.programLockedTarget': 'Locked · {name} (target: {target})',
+        'tag.programUnlocked': 'Unlocked (foreground: {foreground})',
+        'tag.programHint': 'Follow-up requests stay inside the locked program and only switch when you explicitly open another app.',
+        'tag.clear': 'Clear tag',
+        'tag.presetWechat': 'WeChat',
+        'tag.presetNetease': 'NetEase Music',
+        'tag.presetBrowser': 'Browser',
         'display.title': 'Display and wake phrase',
         'display.showTranscript': 'Show recognized text',
         'display.showTranscriptHint': 'When off, recognized speech, typed requests, and replies are hidden in the page, overlay, and history; status and action counts remain. This only controls display; long-term memory has its own switch below.',
@@ -231,15 +280,44 @@ window.__ModuleLoader__.load({
         'asr.pending': 'Selected {model}; restart the service to apply.',
         'asr.restart': 'Restart service to apply',
         'asr.restarting': 'Restarting…',
-        'asr.unavailable': 'not installed',
+        'asr.unavailable': 'not installed / not imported',
         'asr.custom': 'config.modelDir fixes the recognition model: {name}',
-        'asr.customHint': 'Remove the modelDir config to choose a built-in model here.',
+        'asr.customHint': 'Remove the modelDir config to choose a built-in or imported model here.',
         'asr.model.fast': 'Fast · X-ASR 160 ms',
         'asr.model.fastHint': 'Lowest latency for short commands; live captions update about every 160 ms.',
         'asr.model.balanced': 'Balanced · X-ASR 480 ms',
         'asr.model.balancedHint': 'Lower error rate than 160 ms in X-ASR benchmarks; live captions update about every 480 ms.',
-        'asr.model.refine': 'Most accurate · 160 ms streaming + offline refine (default)',
+        'asr.model.refine': 'Most accurate (CPU) · 160 ms streaming + offline refine (default)',
         'asr.model.refineHint': 'Uses the 160 ms model for live captions, then re-decodes the complete utterance with the offline X-ASR model; more accurate final text, with about 0.1 s of extra offline inference in our local test.',
+        'asr.model.qwen3_1_7b': 'LLM ASR · Qwen3-ASR-1.7B (INT8 / Q8)',
+        'asr.model.qwen3_1_7bHint': '160 ms live captions + local GPU utterance recognition (max_new_tokens=128); ~35% lower complex CER than X-ASR 480 ms, 22 Chinese dialects + 30 languages.',
+        'asr.model.qwen3_0_6b': 'Light LLM ASR · Qwen3-ASR-0.6B (FP16 / Q8)',
+        'asr.model.qwen3_0_6bHint': '160 ms live captions + local GPU utterance recognition (max_new_tokens=128); lowest GPU latency and VRAM footprint with 22 dialects.',
+        'asr.model.glm_nano': 'Desktop LLM ASR · GLM-ASR-Nano-2512 (Audio FP16 + LLM Q8_0)',
+        'asr.model.glm_nanoHint': '160 ms live captions + local GPU utterance recognition (max_new_tokens=128); tuned for desktop whispers, keyboard noise, and Cantonese.',
+        'asr.specTitle': 'Model capability & VRAM preview (before switching)',
+        'asr.specGain': 'Accuracy gain',
+        'asr.specLatency': 'Est. latency',
+        'asr.specAccuracy': 'Benchmark accuracy',
+        'asr.specSize': 'Disk size',
+        'asr.specVram': 'VRAM usage',
+        'asr.specMaxTokens': 'Short-sentence cap',
+        'asr.specMaxTokensValue': 'max_new_tokens = {tokens} (bounded for short desktop commands to save KV VRAM and prevent hallucinations)',
+        'asr.optionalTitle': 'Optional GPU LLM-ASR models (local path import)',
+        'asr.optionalHint': 'Review expected gain, latency, accuracy, model size, and VRAM below before importing a local folder (e.g. D:\\voicellm).',
+        'asr.importRootLabel': 'Scan & import local model root folder',
+        'asr.importRootPlaceholder': 'e.g. D:\\voicellm',
+        'asr.importScan': 'Scan & import',
+        'asr.importing': 'Importing…',
+        'asr.importOne': 'Import path',
+        'asr.importPathPlaceholder': 'Enter model directory or .gguf path, e.g. D:\\voicellm\\...',
+        'asr.imported': 'Imported · {detail}',
+        'asr.notImported': 'Not imported',
+        'asr.useModel': 'Use model',
+        'asr.usingModel': 'Selected',
+        'asr.importOk': 'Imported {count} local model(s).',
+        'asr.importNone': 'No valid GGUF+mmproj or Transformers model files were found in that directory.',
+        'asr.previewLabel': 'Inspect specs',
         'command.title': 'Type a request',
         'command.placeholder': 'Type a Mandarin request, for example: 打开网易云音乐播放音乐',
         'command.send': 'Run',
@@ -330,6 +408,9 @@ window.__ModuleLoader__.load({
       'x-asr-160ms': { label: 'asr.model.fast', hint: 'asr.model.fastHint' },
       'x-asr-480ms': { label: 'asr.model.balanced', hint: 'asr.model.balancedHint' },
       'x-asr-refine': { label: 'asr.model.refine', hint: 'asr.model.refineHint' },
+      'qwen3-asr-1.7b-q8': { label: 'asr.model.qwen3_1_7b', hint: 'asr.model.qwen3_1_7bHint' },
+      'qwen3-asr-0.6b': { label: 'asr.model.qwen3_0_6b', hint: 'asr.model.qwen3_0_6bHint' },
+      'glm-asr-nano-2512-q8': { label: 'asr.model.glm_nano', hint: 'asr.model.glm_nanoHint' },
     }
 
     function interpolate(template, params) {
@@ -517,7 +598,12 @@ window.__ModuleLoader__.load({
       }
       .skydive-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
       .skydive-header-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-      .skydive-tag-chip { max-width: min(320px, 70vw); overflow: hidden; text-overflow: ellipsis; }
+      .skydive-tag-chip { max-width: min(360px, 72vw); overflow: hidden; text-overflow: ellipsis; }
+      .skydive-tag-bar {
+        margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--dsw-alias-border-l1);
+        display: flex; flex-direction: column; gap: 6px;
+      }
+      .skydive-tag-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
       .skydive-title { margin: 0; font-size: 24px; line-height: 1.25; font-weight: 650; letter-spacing: -0.01em; }
       .skydive-subtitle { margin: 6px 0 0; max-width: 68ch; color: var(--dsw-alias-label-secondary); }
       .skydive-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 14px; align-items: start; }
@@ -645,6 +731,27 @@ window.__ModuleLoader__.load({
       .skydive-reply-label { margin-right: 6px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
       .skydive-entry-error { margin-top: 7px; color: var(--dsw-alias-state-error-primary); font-size: 12px; overflow-wrap: anywhere; }
       .skydive-metrics { display: flex; flex-wrap: wrap; gap: 4px 11px; margin-top: 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+      .skydive-spec-box {
+        margin-top: 10px; padding: 10px 12px; border-radius: 10px;
+        border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2);
+        font-size: 12px;
+      }
+      .skydive-spec-title { font-weight: 650; margin: 0 0 6px; color: var(--dsw-alias-label-primary); }
+      .skydive-spec-kv { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 4px 10px; margin: 0; }
+      .skydive-spec-kv dt { color: var(--dsw-alias-label-secondary); }
+      .skydive-spec-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+      .skydive-import-section {
+        margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--dsw-alias-border-l1);
+        display: flex; flex-direction: column; gap: 10px;
+      }
+      .skydive-llm-card {
+        padding: 10px 12px; border-radius: 10px;
+        border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2);
+        display: flex; flex-direction: column; gap: 6px; font-size: 12px;
+      }
+      .skydive-llm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+      .skydive-llm-name { font-weight: 650; font-size: 13px; color: var(--dsw-alias-label-primary); }
+      .skydive-btn-sm { min-height: 28px; padding: 4px 10px; font-size: 12px; border-radius: 8px; }
       .skydive-footer { color: var(--dsw-alias-label-secondary); font-size: 12px; }
       .skydive-footer p { margin: 0; }
       .skydive-footer p + p { margin-top: 3px; }
@@ -749,6 +856,12 @@ window.__ModuleLoader__.load({
       const [clearArmed, setClearArmed] = useState(false)
       const [asrSaving, setAsrSaving] = useState(false)
       const [asrError, setAsrError] = useState('')
+      const [asrNotice, setAsrNotice] = useState('')
+      const [previewModelId, setPreviewModelId] = useState('')
+      const [importRootDraft, setImportRootDraft] = useState('')
+      const [importRootDirty, setImportRootDirty] = useState(false)
+      const [pathDrafts, setPathDrafts] = useState({})
+      const [importingKey, setImportingKey] = useState('')
       const [commandError, setCommandError] = useState('')
       const [wakeDraft, setWakeDraft] = useState('')
       const [wakeDirty, setWakeDirty] = useState(false)
@@ -792,6 +905,13 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!wakeDirty && currentWake !== null) setWakeDraft(currentWake)
       }, [currentWake, wakeDirty])
+
+      const currentModelRoot = state && state.asrModel
+        ? (state.asrModel.localModelRoot || state.asrModel.defaultLocalModelRoot || '')
+        : ''
+      useEffect(() => {
+        if (!importRootDirty && currentModelRoot) setImportRootDraft(currentModelRoot)
+      }, [currentModelRoot, importRootDirty])
 
       useEffect(() => {
         if (!clearArmed) return undefined
@@ -863,14 +983,55 @@ window.__ModuleLoader__.load({
         if (!value || asrSaving) return
         setAsrSaving(true)
         setAsrError('')
+        setAsrNotice('')
         try {
           const data = await postJson('/control', { action: 'configure', asrModel: value }, 20000)
           if (!mounted.current) return
           if (data.state) setState(data.state)
+          setPreviewModelId(value)
         } catch (error) {
           if (mounted.current) setAsrError(errorMessage(error))
         } finally {
           if (mounted.current) setAsrSaving(false)
+        }
+      }
+
+      async function scanImportRoot(event) {
+        if (event) event.preventDefault()
+        if (importingKey) return
+        const rootDir = importRootDraft.trim()
+        setImportingKey('root')
+        setAsrError('')
+        setAsrNotice('')
+        try {
+          const data = await postJson('/control', { action: 'import_models', rootDir }, 30000)
+          if (!mounted.current) return
+          if (data.state) setState(data.state)
+          setImportRootDirty(false)
+          const count = data.import && Array.isArray(data.import.imported) ? data.import.imported.length : 0
+          setAsrNotice(count > 0 ? tr('asr.importOk', { count }) : tr('asr.importNone'))
+        } catch (error) {
+          if (mounted.current) setAsrError(errorMessage(error))
+        } finally {
+          if (mounted.current) setImportingKey('')
+        }
+      }
+
+      async function importSingleModel(modelId, rawPath) {
+        if (importingKey) return
+        setImportingKey(modelId)
+        setAsrError('')
+        setAsrNotice('')
+        try {
+          const data = await postJson('/control', { action: 'import_models', modelId, path: String(rawPath ?? '').trim() }, 30000)
+          if (!mounted.current) return
+          if (data.state) setState(data.state)
+          const count = data.import && Array.isArray(data.import.imported) ? data.import.imported.length : 0
+          if (count > 0) setAsrNotice(tr('asr.importOk', { count }))
+        } catch (error) {
+          if (mounted.current) setAsrError(errorMessage(error))
+        } finally {
+          if (mounted.current) setImportingKey('')
         }
       }
 
@@ -959,6 +1120,20 @@ window.__ModuleLoader__.load({
           running && isolation && isolation.enabled !== false
             && (isolation.ok !== true || isolationReferenceIssue)
         )
+        const programTag = state.programTag || null
+        const lockedProgram = programTag && programTag.locked && programTag.name ? programTag.name : ''
+        const lockedTarget = programTag && programTag.target ? programTag.target : ''
+        const fgLabel = (programTag && programTag.foreground) || tr('tag.unknown')
+        const programTagText = lockedProgram
+          ? (lockedTarget
+            ? tr('tag.programLockedTarget', { name: lockedProgram, target: lockedTarget })
+            : tr('tag.programLocked', { name: lockedProgram }))
+          : tr('tag.programUnlocked', { foreground: fgLabel })
+        const tagPresets = [
+          { value: '微信', labelKey: 'tag.presetWechat' },
+          { value: '网易云音乐', labelKey: 'tag.presetNetease' },
+          { value: '浏览器', labelKey: 'tag.presetBrowser' },
+        ]
         return h('section', { className: 'skydive-card', 'aria-labelledby': 'skydive-service-title' },
           h('div', { className: 'skydive-card-head' },
             h('h2', { id: 'skydive-service-title', className: 'skydive-card-title' }, tr('service.title')),
@@ -974,7 +1149,25 @@ window.__ModuleLoader__.load({
               ? tr('service.llmReady', { label: state.llm.label })
               : tr('service.llmUnavailable')),
             h('dt', null, tr('service.mediaIsolation')),
-            h('dd', null, isolationText)),
+            h('dd', null, isolationText),
+            h('dt', null, tr('tag.programTitle')),
+            h('dd', null, programTagText)),
+          h('div', { className: 'skydive-tag-bar' },
+            h('div', { className: 'skydive-tag-actions' },
+              ...tagPresets.map(preset => h('button', {
+                key: preset.value,
+                type: 'button',
+                className: `skydive-btn skydive-btn-sm${lockedProgram === preset.value ? ' skydive-btn-primary' : ''}`,
+                disabled: savingKey !== '',
+                onClick: () => saveSettings({ programTag: preset.value }, 'programTag'),
+              }, tr(preset.labelKey))),
+              h('button', {
+                type: 'button',
+                className: 'skydive-btn skydive-btn-sm',
+                disabled: savingKey !== '' || !lockedProgram,
+                onClick: () => saveSettings({ programTag: '' }, 'programTag'),
+              }, tr('tag.clear'))),
+            h('div', { className: 'skydive-settings-hint' }, tr('tag.programHint'))),
           micError ? h('div', { className: 'skydive-notice skydive-error', role: 'alert', style: { marginTop: 10 } }, micError) : null,
           isolationIssue
             ? h('div', { className: 'skydive-notice skydive-error', role: 'alert', style: { marginTop: 10 } },
@@ -1006,13 +1199,43 @@ window.__ModuleLoader__.load({
               : null))
       }
 
+      function renderSpecPanel(option) {
+        if (!option || !option.specs) return null
+        const isEn = tr('nav') === 'Voice control'
+        const specs = option.specs
+        const gain = isEn ? specs.gainEn : specs.gainZh
+        const latency = isEn ? specs.latencyEn : specs.latencyZh
+        const accuracy = isEn ? specs.accuracyEn : specs.accuracyZh
+        const size = isEn ? specs.sizeEn : specs.sizeZh
+        const vram = isEn ? specs.vramEn : specs.vramZh
+        const maxTokens = option.maxNewTokens || specs.maxNewTokens
+        return h('div', { className: 'skydive-spec-box' },
+          h('div', { className: 'skydive-spec-title' }, tr('asr.specTitle')),
+          h('dl', { className: 'skydive-spec-kv' },
+            h('dt', null, tr('asr.specGain')),
+            h('dd', null, gain),
+            h('dt', null, tr('asr.specLatency')),
+            h('dd', null, latency),
+            h('dt', null, tr('asr.specAccuracy')),
+            h('dd', null, accuracy),
+            h('dt', null, tr('asr.specSize')),
+            h('dd', null, size),
+            h('dt', null, tr('asr.specVram')),
+            h('dd', null, vram),
+            maxTokens ? h('dt', null, tr('asr.specMaxTokens')) : null,
+            maxTokens ? h('dd', null, tr('asr.specMaxTokensValue', { tokens: maxTokens })) : null))
+      }
+
       function renderModelCard() {
         if (!state || !settings || !state.asrModel) return null
         const asr = state.asrModel
         const custom = Boolean(asr.custom && asr.custom.name)
         const options = Array.isArray(asr.options) ? asr.options : []
+        const optionalModels = options.filter(option => option.optional)
         const selectedId = custom ? '' : (settings.asrModel || asr.selected || '')
         const activeId = asr.activeId || (service && service.model && service.model.id) || null
+        const inspectedId = previewModelId && options.some(o => o.id === previewModelId) ? previewModelId : selectedId
+        const inspectedOption = options.find(o => o.id === inspectedId) || null
         const selectedText = selectedId ? ASR_MODEL_TEXTS[selectedId] : null
         const activeText = activeId ? ASR_MODEL_TEXTS[activeId] : null
         const activeLabel = activeId
@@ -1025,6 +1248,7 @@ window.__ModuleLoader__.load({
           : (asr.selectedName || '')
         const pending = Boolean(!custom && activeId && selectedId && activeId !== selectedId)
         const serviceReady = Boolean(service && service.ready)
+        const isEn = tr('nav') === 'Voice control'
         const body = []
 
         if (custom) {
@@ -1049,9 +1273,101 @@ window.__ModuleLoader__.load({
               disabled: !option.available,
             }, option.available ? label : `${label} · ${tr('asr.unavailable')}`)
           })))
+          if (inspectedOption) {
+            body.push(h('div', { key: 'specs' }, renderSpecPanel(inspectedOption)))
+          }
           body.push(h('p', { key: 'hint', className: 'skydive-hint' },
             selectedText ? tr(selectedText.hint) : tr('asr.hint')))
           body.push(h('p', { key: 'applyHint', className: 'skydive-hint' }, tr('asr.hint')))
+
+          if (optionalModels.length) {
+            body.push(h('div', { key: 'importSection', className: 'skydive-import-section' },
+              h('div', null,
+                h('div', { className: 'skydive-settings-label' }, tr('asr.optionalTitle')),
+                h('div', { className: 'skydive-settings-hint' }, tr('asr.optionalHint'))),
+              h('form', { className: 'skydive-inline-form', style: { marginTop: 0 }, onSubmit: scanImportRoot },
+                h('input', {
+                  className: 'skydive-input',
+                  type: 'text',
+                  value: importRootDraft,
+                  placeholder: tr('asr.importRootPlaceholder'),
+                  'aria-label': tr('asr.importRootLabel'),
+                  autoComplete: 'off',
+                  spellCheck: false,
+                  disabled: importingKey !== '',
+                  onChange: event => {
+                    setImportRootDraft(event.target.value)
+                    setImportRootDirty(true)
+                  },
+                }),
+                h('button', {
+                  type: 'submit',
+                  className: 'skydive-btn skydive-btn-sm',
+                  disabled: importingKey !== '' || !importRootDraft.trim(),
+                }, importingKey === 'root' ? tr('asr.importing') : tr('asr.importScan'))),
+              optionalModels.map(option => {
+                const text = ASR_MODEL_TEXTS[option.id]
+                const label = text ? tr(text.label) : (option.label || option.id)
+                const importInfo = option.importStatus || {}
+                const currentPath = pathDrafts[option.id] !== undefined
+                  ? pathDrafts[option.id]
+                  : (option.localPath || '')
+                const detail = importInfo.ok
+                  ? [importInfo.quant || importInfo.backend, importInfo.sizeMb ? `${(importInfo.sizeMb / 1024).toFixed(2)} GB` : '']
+                    .filter(Boolean).join(' · ')
+                  : ''
+                const specs = option.specs || {}
+                return h('div', { key: option.id, className: 'skydive-llm-card' },
+                  h('div', { className: 'skydive-llm-head' },
+                    h('span', { className: 'skydive-llm-name' }, label),
+                    h(StatusChip, {
+                      tone: option.available ? 'ok' : (importInfo.configured ? 'warn' : 'idle'),
+                      label: option.available ? tr('asr.imported', { detail: detail || 'OK' }) : tr('asr.notImported'),
+                      small: true,
+                    })),
+                  h('dl', { className: 'skydive-spec-kv' },
+                    h('dt', null, tr('asr.specGain')),
+                    h('dd', null, isEn ? specs.gainEn : specs.gainZh),
+                    h('dt', null, tr('asr.specLatency')),
+                    h('dd', null, isEn ? specs.latencyEn : specs.latencyZh),
+                    h('dt', null, tr('asr.specAccuracy')),
+                    h('dd', null, isEn ? specs.accuracyEn : specs.accuracyZh),
+                    h('dt', null, tr('asr.specSize')),
+                    h('dd', null, isEn ? specs.sizeEn : specs.sizeZh),
+                    h('dt', null, tr('asr.specVram')),
+                    h('dd', null, isEn ? specs.vramEn : specs.vramZh)),
+                  h('div', { className: 'skydive-inline-form', style: { marginTop: 2 } },
+                    h('input', {
+                      className: 'skydive-input',
+                      type: 'text',
+                      value: currentPath,
+                      placeholder: tr('asr.importPathPlaceholder'),
+                      'aria-label': label,
+                      autoComplete: 'off',
+                      spellCheck: false,
+                      disabled: importingKey !== '',
+                      onChange: event => {
+                        const val = event.target.value
+                        setPathDrafts(prev => ({ ...prev, [option.id]: val }))
+                      },
+                    }),
+                    h('button', {
+                      type: 'button',
+                      className: 'skydive-btn skydive-btn-sm',
+                      disabled: importingKey !== '',
+                      onClick: () => importSingleModel(option.id, currentPath),
+                    }, importingKey === option.id ? tr('asr.importing') : tr('asr.importOne')),
+                    h('button', {
+                      type: 'button',
+                      className: `skydive-btn skydive-btn-sm${option.selected ? ' skydive-btn-primary' : ''}`,
+                      disabled: !option.available || option.selected || asrSaving || savingKey !== '' || serviceBusy === 'restart',
+                      onClick: () => saveAsrModel(option.id),
+                    }, option.selected ? tr('asr.usingModel') : tr('asr.useModel'))),
+                  importInfo.configured && !importInfo.ok && importInfo.error
+                    ? h('div', { className: 'skydive-action-error' }, importInfo.error)
+                    : null)
+              })))
+          }
         }
 
         if (service && service.running && activeLabel) {
@@ -1069,8 +1385,13 @@ window.__ModuleLoader__.load({
               type: 'button',
               className: 'skydive-btn',
               disabled: !serviceReady || serviceBusy !== '' || asrSaving || savingKey !== '' || Boolean(state.activeId),
-              onClick: () => control('restart', { timeoutMs: 60000 }),
+              onClick: () => control('restart', { timeoutMs: 90000 }),
             }, serviceBusy === 'restart' ? tr('asr.restarting') : tr('asr.restart'))))
+        }
+        if (asrNotice) {
+          body.push(h('div', {
+            key: 'notice', className: 'skydive-notice', role: 'status', style: { marginTop: 10 },
+          }, asrNotice))
         }
         if (asrError) {
           body.push(h('div', {
@@ -1370,9 +1691,19 @@ window.__ModuleLoader__.load({
             : h('p', { className: 'skydive-muted', style: { margin: 0 } }, tr('history.empty')))
       }
 
+      const headerProgramTag = state && state.programTag && state.programTag.locked && state.programTag.name
+        ? state.programTag
+        : null
       const currentTagLabel = state && state.tag && state.tag.name
         ? state.tag.name
         : tr('tag.unknown')
+      const headerTagDisplay = headerProgramTag
+        ? tr('tag.programLabel', {
+          name: headerProgramTag.target
+            ? `${headerProgramTag.name} · ${headerProgramTag.target}`
+            : headerProgramTag.name,
+        })
+        : tr('tag.label', { name: currentTagLabel })
       const header = h('header', { className: 'skydive-header' },
         h('div', null,
           h('h1', { className: 'skydive-title' }, tr('title')),
@@ -1380,7 +1711,8 @@ window.__ModuleLoader__.load({
         state
           ? h('div', { className: 'skydive-header-status' },
             h('span', { className: 'skydive-chip skydive-tag-chip' },
-              tr('tag.label', { name: currentTagLabel })),
+              headerProgramTag ? h(StatusDot, { tone: 'ok' }) : null,
+              headerTagDisplay),
             h(StatusChip, { tone: phaseTone(phase), label: phaseLabel(tr, phase) }))
           : null)
 
@@ -1544,9 +1876,19 @@ window.__ModuleLoader__.load({
         meta = micError ? shorten(micError) : tr('phase.mic_error')
         tone = 'error'
       }
+      const hudProgramTag = state.programTag && state.programTag.locked && state.programTag.name
+        ? state.programTag
+        : null
+      const hudTagLabel = hudProgramTag
+        ? tr('tag.programLabel', {
+          name: hudProgramTag.target
+            ? `${hudProgramTag.name} · ${hudProgramTag.target}`
+            : hudProgramTag.name,
+        })
+        : tr('tag.label', { name: currentTag })
       const detail = [
         meta,
-        tr('tag.label', { name: currentTag }),
+        hudTagLabel,
         wakeWord ? tr('overlay.wake', { wake: wakeWord }) : tr('overlay.noWake'),
       ].filter(Boolean).join(' · ')
 

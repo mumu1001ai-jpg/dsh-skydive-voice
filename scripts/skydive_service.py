@@ -42,9 +42,17 @@ from windows_actions import ActionEngine
 from windows_apps import foreground_window_basic
 from media_isolation import MediaIsolator
 from cursor_follow import WindowCursorFollower
+from llm_asr import (
+    DEFAULT_MAX_NEW_TOKENS,
+    BaseLlmAsrRecognizer,
+    audio_has_speech,
+    clamp_max_new_tokens,
+    create_llm_asr_recognizer,
+    is_likely_silence_hallucination,
+)
 
 SERVICE_NAME = "skydive-voice"
-SERVICE_VERSION = "0.1.0"
+SERVICE_VERSION = "0.1.2"
 SAMPLE_RATE = 16000
 BLOCK_SAMPLES = 800  # 50 ms capture frames; the selected model uses 160/480 ms chunks.
 MEDIA_SAMPLE_INTERVAL_SECONDS = 0.8
@@ -122,6 +130,14 @@ class VoiceService:
             args.refine_model_label
             or (os.path.basename(os.path.normpath(args.refine_model_dir)) if args.refine_model_dir else "")
         )
+        self.refine_engine = (getattr(args, "refine_engine", None) or "sherpa-onnx").strip().lower()
+        self.refine_family = (getattr(args, "refine_family", None) or "").strip().lower()
+        self.refine_prefer_quant = (getattr(args, "refine_quant", None) or "q8").strip().lower()
+        self.refine_max_new_tokens = clamp_max_new_tokens(
+            getattr(args, "refine_max_tokens", DEFAULT_MAX_NEW_TOKENS),
+            DEFAULT_MAX_NEW_TOKENS,
+        )
+        self.llama_server_path = getattr(args, "llama_server", None) or None
         self.endpoint_silence = args.endpoint_silence
         self.threads = max(1, min(8, int(args.threads)))
         self.no_mic = bool(args.no_mic)
@@ -140,9 +156,11 @@ class VoiceService:
         self.server: ThreadingHTTPServer | None = None
         self.recognizer = None
         self.refine_recognizer = None
+        self._llm_asr: BaseLlmAsrRecognizer | None = None
         self.recognizer_lock = threading.RLock()
         self.stream = None
         self._utt_audio: list[np.ndarray] = []
+        self._preroll_audio: deque[np.ndarray] = deque(maxlen=6)
         self._input_stream = None
         self._audio_queue: queue.Queue = queue.Queue()
         self._stop_event = threading.Event()
@@ -183,6 +201,8 @@ class VoiceService:
         self._media_isolator: MediaIsolator | None = None
         self._media_isolation_error: str | None = None
         self._isolation_blocked = False
+        self._last_silent_refine_text = ""
+        self._last_silent_refine_at = 0.0
         self._tag_thread: threading.Thread | None = None
         self._tag: dict[str, Any] = {
             "name": "未识别",
@@ -225,6 +245,7 @@ class VoiceService:
             self._cursor_follower = WindowCursorFollower()
             self._cursor_follower.set_enabled(self._cursor_follow_enabled)
             self._cursor_follower.start()
+            self.engine.cursor_follower = self._cursor_follower
         self._start_watchdog()
 
     def _media_monitor_loop(self) -> None:
@@ -380,21 +401,40 @@ class VoiceService:
         self.recognizer = recognizer
         self.stream = recognizer.create_stream()
         if self.refine_model_dir:
-            log(f"loading offline refine model from {self.refine_model_dir}")
-            refine_files = self._refine_model_files()
             refine_started = time.perf_counter()
-            self.refine_recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
-                tokens=refine_files["tokens"],
-                encoder=refine_files["encoder"],
-                decoder=refine_files["decoder"],
-                joiner=refine_files["joiner"],
-                num_threads=self.threads,
-                sample_rate=SAMPLE_RATE,
-                feature_dim=80,
-                decoding_method="greedy_search",
-                max_active_paths=4,
-            )
-            self._refine_model_load_ms = (time.perf_counter() - refine_started) * 1000.0
+            if self.refine_engine == "llm-asr":
+                log(
+                    f"loading LLM-ASR model ({self.refine_family or self.refine_model_id}) "
+                    f"from {self.refine_model_dir} (max_new_tokens={self.refine_max_new_tokens})"
+                )
+                self._llm_asr = create_llm_asr_recognizer(
+                    self.refine_model_dir,
+                    family=self.refine_family or "qwen3-asr",
+                    max_new_tokens=self.refine_max_new_tokens,
+                    prefer_quant=self.refine_prefer_quant,
+                    llama_server_path=self.llama_server_path,
+                    log_fn=log,
+                )
+                self._refine_model_load_ms = (time.perf_counter() - refine_started) * 1000.0
+                log(
+                    f"LLM-ASR ready: backend={self._llm_asr.backend}, quant={self._llm_asr.quant}, "
+                    f"max_new_tokens={self._llm_asr.max_new_tokens}, load={self._refine_model_load_ms:.0f}ms"
+                )
+            else:
+                log(f"loading offline refine model from {self.refine_model_dir}")
+                refine_files = self._refine_model_files()
+                self.refine_recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
+                    tokens=refine_files["tokens"],
+                    encoder=refine_files["encoder"],
+                    decoder=refine_files["decoder"],
+                    joiner=refine_files["joiner"],
+                    num_threads=self.threads,
+                    sample_rate=SAMPLE_RATE,
+                    feature_dim=80,
+                    decoding_method="greedy_search",
+                    max_active_paths=4,
+                )
+                self._refine_model_load_ms = (time.perf_counter() - refine_started) * 1000.0
         self._model_load_ms = (time.perf_counter() - started) * 1000.0
 
     def _model_files(self) -> dict[str, str]:
@@ -493,9 +533,15 @@ class VoiceService:
                 "model": {
                     "id": self.model_id,
                     "name": self.model_label,
-                    "kind": "hybrid" if self.refine_model_dir else "streaming",
+                    "kind": (
+                        "llm-refine"
+                        if (self.refine_model_dir and self.refine_engine == "llm-asr")
+                        else ("hybrid" if self.refine_model_dir else "streaming")
+                    ),
                     "ready": self.recognizer is not None and (
-                        not self.refine_model_dir or self.refine_recognizer is not None
+                        not self.refine_model_dir
+                        or self.refine_recognizer is not None
+                        or self._llm_asr is not None
                     ),
                     "loadMs": round(self._model_load_ms, 1),
                     "chunkMs": self.model_chunk_ms,
@@ -503,8 +549,17 @@ class VoiceService:
                     "refine": {
                         "id": self.refine_model_id,
                         "name": self.refine_model_label,
-                        "ready": self.refine_recognizer is not None,
+                        "engine": self.refine_engine,
+                        "ready": (
+                            self._llm_asr is not None
+                            if self.refine_engine == "llm-asr"
+                            else self.refine_recognizer is not None
+                        ),
                         "loadMs": round(self._refine_model_load_ms, 1),
+                        **(self._llm_asr.info() if self._llm_asr is not None else (
+                            {"maxNewTokens": self.refine_max_new_tokens}
+                            if self.refine_engine == "llm-asr" else {}
+                        )),
                     } if self.refine_model_dir else None,
                 },
                 "mic": dict(self._mic),
@@ -787,8 +842,15 @@ class VoiceService:
                 self._utterance_started_at = time.time()
                 self._first_partial_at = None
             self._utt_samples += int(len(samples))
-            if self.refine_recognizer is not None:
+            has_refiner = self.refine_recognizer is not None or self._llm_asr is not None
+            if has_refiner:
+                if not self._utt_audio and self._preroll_audio:
+                    self._utt_audio.extend(self._preroll_audio)
                 self._utt_audio.append(samples.copy())
+                # Keep at most 25 seconds of audio per desktop utterance.
+                if len(self._utt_audio) > 500:
+                    del self._utt_audio[:-500]
+            self._preroll_audio.append(samples.copy())
             self.stream.accept_waveform(SAMPLE_RATE, samples.astype(np.float32, copy=False))
             decode_started = time.perf_counter()
             while recognizer.is_ready(self.stream):
@@ -805,9 +867,26 @@ class VoiceService:
                 finalize_started = time.perf_counter()
                 refine_ms = 0.0
                 refine_used = False
-                if self.refine_recognizer is not None:
+                had_streaming_text = bool(text)
+                if had_streaming_text:
+                    self._last_silent_refine_text = ""
+                if has_refiner and (had_streaming_text or self._utt_samples >= int(SAMPLE_RATE * 0.45)):
                     try:
-                        refined, refine_ms = self._refine_utterance()
+                        refined, refine_ms = self._refine_utterance(
+                            had_streaming_text=had_streaming_text
+                        )
+                        if refined and not had_streaming_text:
+                            now_mono = time.monotonic()
+                            if is_likely_silence_hallucination(refined):
+                                refined = ""
+                            elif (
+                                refined == self._last_silent_refine_text
+                                and (now_mono - self._last_silent_refine_at) < 8.0
+                            ):
+                                refined = ""
+                            else:
+                                self._last_silent_refine_text = refined
+                                self._last_silent_refine_at = now_mono
                         if refined:
                             final_text = refined
                             refine_used = True
@@ -834,7 +913,48 @@ class VoiceService:
                     self._first_partial_at = None
                     self._utterance_started_at = None
 
-    def _decode_offline(self, samples: np.ndarray) -> tuple[str, float]:
+    @staticmethod
+    def _trim_silence(samples: np.ndarray) -> np.ndarray:
+        """Trim long leading/trailing silence while preserving whispers & margins."""
+        mono = np.asarray(samples, dtype=np.float32).reshape(-1)
+        if mono.size <= int(SAMPLE_RATE * 0.6):
+            return mono
+        frame = 320  # 20 ms
+        n_frames = mono.size // frame
+        if n_frames <= 10:
+            return mono
+        reshaped = mono[: n_frames * frame].reshape(n_frames, frame)
+        rms = np.sqrt(np.mean(reshaped * reshaped, axis=1) + 1e-12)
+        peak = float(np.max(rms))
+        if peak < 0.0025:
+            return mono[:0]
+        noise_floor = min(float(np.percentile(rms, 20)), 0.015)
+        threshold = max(0.004, min(peak * 0.12, noise_floor * 2.5 + 0.003))
+        voiced = np.flatnonzero(rms >= threshold)
+        if voiced.size == 0:
+            return mono[:0]
+        start_frame = max(0, int(voiced[0]) - 13)  # 260 ms pre-margin
+        end_frame = min(n_frames, int(voiced[-1]) + 13)  # 260 ms post-margin
+        trimmed = mono[start_frame * frame : end_frame * frame]
+        return trimmed if trimmed.size >= int(SAMPLE_RATE * 0.25) else mono
+
+    def _decode_offline(
+        self,
+        samples: np.ndarray,
+        *,
+        had_streaming_text: bool = False,
+    ) -> tuple[str, float]:
+        if not audio_has_speech(samples, SAMPLE_RATE, had_streaming_text=had_streaming_text):
+            return "", 0.0
+        if self._llm_asr is not None:
+            trimmed = self._trim_silence(samples)
+            if trimmed.size == 0:
+                return "", 0.0
+            return self._llm_asr.transcribe(
+                trimmed,
+                sample_rate=SAMPLE_RATE,
+                had_streaming_text=had_streaming_text,
+            )
         recognizer = self.refine_recognizer
         if recognizer is None:
             return "", 0.0
@@ -848,11 +968,11 @@ class VoiceService:
             text = result.get("text", "")
         return str(text or "").strip(), (time.perf_counter() - started) * 1000.0
 
-    def _refine_utterance(self) -> tuple[str, float]:
-        if self.refine_recognizer is None or not self._utt_audio:
+    def _refine_utterance(self, *, had_streaming_text: bool = False) -> tuple[str, float]:
+        if (self.refine_recognizer is None and self._llm_asr is None) or not self._utt_audio:
             return "", 0.0
         samples = np.concatenate(self._utt_audio).astype(np.float32, copy=False)
-        return self._decode_offline(samples)
+        return self._decode_offline(samples, had_streaming_text=had_streaming_text)
 
     def _emit_partial(self, text: str) -> None:
         with self._state_lock:
@@ -952,9 +1072,12 @@ class VoiceService:
             while recognizer.is_ready(stream):
                 recognizer.decode_stream(stream)
             streaming_text = recognizer.get_result(stream).strip()
-            if self.refine_recognizer is not None:
+            if self.refine_recognizer is not None or self._llm_asr is not None:
                 try:
-                    refine_text, refine_ms = self._decode_offline(samples)
+                    refine_text, refine_ms = self._decode_offline(
+                        samples,
+                        had_streaming_text=bool(streaming_text),
+                    )
                 except Exception as exc:  # noqa: BLE001
                     refine_error = f"{type(exc).__name__}: {exc}"
                     log(f"offline refinement failed in test decode: {refine_error}")
@@ -972,8 +1095,8 @@ class VoiceService:
             "elapsedMs": round(elapsed_ms, 1),
         }
 
-    def context(self) -> dict[str, Any]:
-        return self.engine.context()
+    def context(self, app: str | None = None) -> dict[str, Any]:
+        return self.engine.context(app=app)
 
     def execute_action(self, raw: Any) -> dict[str, Any]:
         return self.engine.execute(raw)
@@ -997,6 +1120,12 @@ class VoiceService:
 
     def close(self) -> None:
         self._stop_event.set()
+        llm_asr, self._llm_asr = self._llm_asr, None
+        if llm_asr is not None:
+            try:
+                llm_asr.close()
+            except Exception:
+                pass
         follower, self._cursor_follower = self._cursor_follower, None
         if follower is not None:
             try:
@@ -1073,7 +1202,7 @@ def make_handler(service: VoiceService):
                 self.end_headers()
                 if self.command != "HEAD":
                     self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
 
         def _authorized(self) -> bool:
@@ -1117,7 +1246,9 @@ def make_handler(service: VoiceService):
                 )
                 return
             if path == "/context":
-                self._send(200, service.context())
+                query = parse_qs(parsed.query)
+                target_app = (query.get("app", [""])[0] or "").strip() or None
+                self._send(200, service.context(app=target_app))
                 return
             self._send(404, {"ok": False, "error": "not found"})
 
@@ -1174,6 +1305,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--refine-model-dir", default=None)
     parser.add_argument("--refine-model-id", default="")
     parser.add_argument("--refine-model-label", default="")
+    parser.add_argument("--refine-engine", default="sherpa-onnx")
+    parser.add_argument("--refine-family", default="")
+    parser.add_argument("--refine-quant", default="q8")
+    parser.add_argument("--refine-max-tokens", type=int, default=DEFAULT_MAX_NEW_TOKENS)
+    parser.add_argument("--llama-server", default=None)
     parser.add_argument("--chunk-ms", type=int, default=160)
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--endpoint-silence", type=float, default=0.9)

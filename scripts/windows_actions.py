@@ -42,7 +42,12 @@ SEARCH_ENGINES = {
     "google": "https://www.google.com/search?q=",
 }
 
+NETEASE_CLOUDSEARCH_ENDPOINT = "https://music.163.com/api/cloudsearch/pc"
 NETEASE_SEARCH_ENDPOINT = "https://music.163.com/api/search/get/web"
+
+_COVER_VARIANT_WORDS = (
+    "翻唱", "伴奏", "钢琴", "纯音乐", "铃声", "dj", "remix", "live", "现场", "吉他", "古筝", "二胡", "粤语", "cover",
+)
 
 
 def _song_text(value: Any) -> str:
@@ -51,10 +56,12 @@ def _song_text(value: Any) -> str:
 
 
 def _pick_song(query: str, songs: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Pick the closest usable NetEase song result."""
-    wanted = _song_text(query)
+    """Pick the closest usable NetEase song result, preferring originals over covers."""
+    raw_query = str(query or "").strip()
+    wanted = _song_text(raw_query)
+    raw_query_lower = raw_query.lower()
     tokens = [
-        _song_text(token) for token in re.split(r"\s+", str(query or "").strip()) if _song_text(token)
+        _song_text(token) for token in re.split(r"\s+", raw_query) if _song_text(token)
     ]
     best: tuple[float, int, dict[str, Any]] | None = None
     for index, song in enumerate(songs):
@@ -68,6 +75,7 @@ def _pick_song(query: str, songs: list[dict[str, Any]]) -> dict[str, Any] | None
         name = str(song.get("name") or "").strip()
         if not name:
             continue
+        name_lower = name.lower()
         title = _song_text(name)
         artists = song.get("artists") or song.get("ar") or []
         artist_names = [
@@ -86,14 +94,21 @@ def _pick_song(query: str, songs: list[dict[str, Any]]) -> dict[str, Any] | None
                 if token in title:
                     score += 60.0
                 if token and token in artist_text:
-                    score += 90.0
+                    score += 140.0
             if artist_text and (artist_text in wanted or wanted in artist_text):
-                score += 320.0
+                score += 360.0
+        # Penalize cover / piano / DJ / live variants unless user asked for them.
+        combined_lower = f"{name_lower} {' '.join(artist_names).lower()}"
+        for tag in _COVER_VARIANT_WORDS:
+            if tag in combined_lower and tag not in raw_query_lower:
+                score -= 180.0
+        if "原唱" in name_lower and "原唱" not in raw_query_lower:
+            score -= 220.0
         popularity = song.get("pop")
         if isinstance(popularity, (int, float)):
-            score += float(popularity) * 0.4
+            score += float(popularity) * 0.8
         # Prefer NetEase's earlier hits when names are otherwise equivalent.
-        score -= index * 0.01
+        score -= index * 0.05
         candidate = (score, -index, song)
         if best is None or candidate[:2] > best[:2]:
             best = candidate
@@ -491,6 +506,98 @@ def _foreground_hint() -> tuple[dict[str, Any] | None, Any | None]:
     return hint, window
 
 
+_OCR_ENGINE: Any = None
+_OCR_INIT_FAILED = False
+_OCR_LOCK = threading.Lock()
+
+
+def _get_ocr_engine():
+    """Lazily initialize local RapidOCR for CEF/Electron/canvas visual fallback."""
+    global _OCR_ENGINE, _OCR_INIT_FAILED
+    if _OCR_ENGINE is not None:
+        return _OCR_ENGINE
+    if _OCR_INIT_FAILED:
+        return None
+    with _OCR_LOCK:
+        if _OCR_ENGINE is not None:
+            return _OCR_ENGINE
+        if _OCR_INIT_FAILED:
+            return None
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+            _OCR_ENGINE = RapidOCR()
+            return _OCR_ENGINE
+        except Exception:
+            _OCR_INIT_FAILED = True
+            return None
+
+
+def _ocr_region(bbox: tuple[int, int, int, int]) -> list[dict[str, Any]]:
+    """Capture a screen bounding box and return recognized text boxes in screen coords."""
+    left, top, right, bottom = (int(v) for v in bbox)
+    if right - left < 16 or bottom - top < 16:
+        return []
+    ocr = _get_ocr_engine()
+    if ocr is None:
+        return []
+    try:
+        import numpy as np
+        from PIL import ImageGrab
+
+        img = ImageGrab.grab(bbox=(left, top, right, bottom), all_screens=True)
+        arr = np.asarray(img.convert("RGB"))
+        result, _elapse = ocr(arr)
+    except Exception:
+        return []
+    if not result:
+        return []
+    items: list[dict[str, Any]] = []
+    for entry in result:
+        if not entry or len(entry) < 3:
+            continue
+        box, text, score = entry[0], str(entry[1] or "").strip(), float(entry[2] or 0.0)
+        if not text or score < 0.45:
+            continue
+        try:
+            xs = [float(pt[0]) for pt in box]
+            ys = [float(pt[1]) for pt in box]
+            x1 = left + int(round(min(xs)))
+            y1 = top + int(round(min(ys)))
+            x2 = left + int(round(max(xs)))
+            y2 = top + int(round(max(ys)))
+            items.append({
+                "text": text,
+                "score": score,
+                "cx": (x1 + x2) // 2,
+                "cy": (y1 + y2) // 2,
+                "rect": (x1, y1, x2, y2),
+            })
+        except Exception:
+            continue
+    return items
+
+
+def _window_visible_rect(window: Any) -> tuple[int, int, int, int] | None:
+    try:
+        hwnd = int(window.NativeWindowHandle)
+        rect = window_rect_basic(hwnd)
+        if rect and (rect[2] - rect[0]) > 40 and (rect[3] - rect[1]) > 40 and rect[0] > -30000 and rect[1] > -30000:
+            return rect
+    except Exception:
+        pass
+    left, top, width, height = _rect(window)
+    if width > 40 and height > 40 and left > -30000 and top > -30000:
+        return left, top, left + width, top + height
+    return None
+
+
+def _is_search_control_name(name: str, control_type: str | None = None) -> bool:
+    if (control_type or "").lower().removesuffix("control") == "edit":
+        return True
+    low = str(name or "").lower()
+    return any(k in low for k in ("搜索", "查找", "输入框", "search", "find"))
+
+
 # ============================================================== ActionEngine
 
 
@@ -506,10 +613,48 @@ class ActionEngine:
         self.music_app = music_app or "网易云音乐"
         self.search_engine = search_engine if search_engine in SEARCH_ENGINES else "baidu"
         self.cursor_follow = True
+        self.cursor_follower: Any = None
         self._worker = _AutomationWorker()
         # Audio metering uses a separate COM thread so periodic media
         # probes never delay UI Automation or action execution.
         self._audio_worker = _AutomationWorker("skydive-audio-meter")
+
+    def _pause_cursor_follower(self, seconds: float = 1.2) -> None:
+        follower = getattr(self, "cursor_follower", None)
+        if follower is not None and hasattr(follower, "pause_for"):
+            try:
+                follower.pause_for(seconds)
+            except Exception:
+                pass
+
+    def _hover_and_click(
+        self,
+        x: int,
+        y: int,
+        *,
+        hover_s: float = 0.14,
+        double: bool = False,
+        duration: float = 0.14,
+    ) -> None:
+        """Move the real cursor into a target, wait for hover activation, then click.
+
+        Apps like NetEase Cloud Music PC (CEF) require the pointer to enter
+        the search bar or song row before clicking accepts focus/play.
+        """
+        import pyautogui
+
+        self._pause_cursor_follower(max(1.2, duration + hover_s + 0.6))
+        try:
+            pyautogui.moveTo(int(x), int(y), duration=duration)
+        except Exception:
+            from windows_apps import set_cursor_position_basic
+            set_cursor_position_basic(int(x), int(y))
+        if hover_s > 0:
+            time.sleep(hover_s)
+        if double:
+            pyautogui.doubleClick(int(x), int(y))
+        else:
+            pyautogui.click(int(x), int(y))
 
     # ------------------------------------------------------------- public API
 
@@ -539,9 +684,9 @@ class ActionEngine:
         except Exception as exc:  # noqa: BLE001 - kept as a user-readable message
             return self._failure(action["type"], f"执行失败：{exc}", started, label)
 
-    def context(self, *, timeout: float = 1.6) -> dict[str, Any]:
+    def context(self, *, timeout: float = 2.2, app: str | None = None) -> dict[str, Any]:
         try:
-            return self._worker.submit(self._collect_context, timeout=timeout)
+            return self._worker.submit(lambda: self._collect_context(app=app), timeout=timeout)
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": str(exc), "elements": []}
 
@@ -849,73 +994,287 @@ class ActionEngine:
             "message": f"已在浏览器搜索：{query}",
         }
 
+    def _query_netease_songs(self, query: str) -> list[dict[str, Any]]:
+        params = urllib.parse.urlencode({"s": query, "type": 1, "limit": 12, "offset": 0})
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+            "Referer": "https://music.163.com/",
+        }
+        last_exc: Exception | None = None
+        for endpoint in (NETEASE_CLOUDSEARCH_ENDPOINT, NETEASE_SEARCH_ENDPOINT):
+            request = urllib.request.Request(f"{endpoint}?{params}", headers=headers)
+            try:
+                with urllib.request.urlopen(request, timeout=7.0) as response:
+                    payload = json.loads(response.read().decode("utf-8"))
+                result = payload.get("result") if isinstance(payload, dict) else None
+                songs = result.get("songs") if isinstance(result, dict) else None
+                if isinstance(songs, list) and songs:
+                    return songs
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                continue
+        if last_exc is not None:
+            raise last_exc
+        return []
+
+    def _find_netease_search_box(
+        self,
+        window: Any,
+        win_rect: tuple[int, int, int, int],
+    ) -> tuple[int, int, str]:
+        """Locate NetEase Cloud Music's top search box via UIA -> RapidOCR -> DPI anchor."""
+        left, top, right, bottom = win_rect
+        width = right - left
+        height = bottom - top
+
+        # Tier 1: UI Automation (works when CEF accessibility is enabled).
+        try:
+            for node in _iter_tree(window, max_nodes=220, max_depth=8, budget=0.8):
+                try:
+                    ctype = str(node.ControlTypeName or "").lower()
+                    name = str(node.Name or "").lower()
+                except Exception:
+                    continue
+                if ctype != "editcontrol" and "搜索" not in name and "search" not in name:
+                    continue
+                if not _visible(node) or not _control_enabled(node):
+                    continue
+                nl, nt, nw, nh = _rect(node)
+                if nw >= 80 and nh >= 18 and nt <= top + 140:
+                    return nl + nw // 2, nt + nh // 2, "uia"
+        except Exception:
+            pass
+
+        # Tier 2: RapidOCR on the top header bar (fast: crops only top ~100 px).
+        header_bottom = min(bottom, top + max(96, min(130, int(height * 0.14))))
+        ocr_items = _ocr_region((left, top, right, header_bottom))
+        search_band_x1 = left + int(width * 0.14)
+        search_band_x2 = left + int(width * 0.68)
+        best_ocr: tuple[int, int, int] | None = None
+        for item in ocr_items:
+            cx, cy = item["cx"], item["cy"]
+            if not (search_band_x1 <= cx <= search_band_x2 and top + 10 <= cy <= top + 92):
+                continue
+            text = item["text"].lower()
+            prio = 0
+            if any(k in text for k in ("大家都在搜", "搜索", "热搜", "单曲", "歌手", "音乐", "search")):
+                prio += 100
+            else:
+                # NetEase search box often displays a trending song placeholder inside the bar.
+                prio += 40
+            if best_ocr is None or prio > best_ocr[0]:
+                best_ocr = (prio, cx, cy)
+        if best_ocr is not None:
+            return best_ocr[1], best_ocr[2], "ocr"
+
+        # Tier 3: DPI-aware proportional top-bar anchor for NetEase PC 2.x / 3.x.
+        anchor_x = left + min(max(int(width * 0.34), 230), 460)
+        anchor_y = top + min(max(int(height * 0.05), 28), 48)
+        return anchor_x, anchor_y, "anchor"
+
+    def _play_netease_search_result_ocr(
+        self,
+        win_rect: tuple[int, int, int, int],
+        query: str,
+    ) -> bool:
+        """Use RapidOCR on NetEase's search result area to click Play All or double-click top match."""
+        left, top, right, bottom = win_rect
+        width = right - left
+        height = bottom - top
+        body_top = top + min(max(int(height * 0.12), 85), 140)
+        body_bottom = bottom - min(max(int(height * 0.10), 70), 110)
+        if body_bottom <= body_top + 60:
+            return False
+        ocr_items = _ocr_region((left + int(width * 0.12), body_top, right - 20, body_bottom))
+        if not ocr_items:
+            return False
+
+        wanted = _song_text(query)
+        tokens = [_song_text(t) for t in re.split(r"\s+", query.strip()) if _song_text(t)]
+
+        # Option A: Locate the matched song row and double-click it (most direct in NetEase PC).
+        song_candidates: list[tuple[int, int, dict[str, Any]]] = []
+        play_all_btn: dict[str, Any] | None = None
+        for item in ocr_items:
+            text_norm = _song_text(item["text"])
+            if not text_norm:
+                continue
+            if "播放全部" in item["text"] and play_all_btn is None:
+                play_all_btn = item
+            # Skip header tabs like "单曲", "歌手", "专辑", "搜索"
+            if item["cy"] < body_top + 60:
+                continue
+            score = 0
+            if wanted and text_norm == wanted:
+                score += 100
+            elif wanted and (wanted in text_norm or (len(text_norm) >= 2 and text_norm in wanted)):
+                score += 70
+            elif tokens and any(len(tok) >= 2 and tok in text_norm for tok in tokens):
+                score += 45
+            if score > 0:
+                # Prefer higher-ranked (smaller y) song rows.
+                song_candidates.append((score, -item["cy"], item))
+
+        if song_candidates:
+            song_candidates.sort(key=lambda pair: (pair[0], pair[1]), reverse=True)
+            chosen = song_candidates[0][2]
+            self._hover_and_click(chosen["cx"], chosen["cy"], hover_s=0.14, double=True)
+            return True
+
+        if play_all_btn is not None:
+            self._hover_and_click(play_all_btn["cx"], play_all_btn["cy"], hover_s=0.14, double=False)
+            return True
+        return False
+
+    def _search_netease_in_app(self, hint: dict[str, Any], query: str) -> dict[str, Any] | None:
+        """Search and start playback directly inside NetEase Cloud Music using mouse hover-click."""
+        window = find_window(hint, timeout=1.2)
+        if window is None:
+            return None
+        focus_window(window, settle=0.2)
+        win_rect = _window_visible_rect(window)
+        if win_rect is None:
+            return None
+
+        sx, sy, method = self._find_netease_search_box(window, win_rect)
+        # Hover the real cursor into the search box before clicking so CEF hover-gated
+        # search inputs expand and accept keyboard focus reliably.
+        self._hover_and_click(sx, sy, hover_s=0.16, double=False, duration=0.14)
+        time.sleep(0.12)
+        # Second click inside the same coordinates guarantees caret focus if the first
+        # click only activated the window/search bar.
+        self._hover_and_click(sx, sy, hover_s=0.05, double=False, duration=0.04)
+        time.sleep(0.08)
+        _press_keys("ctrl+a")
+        time.sleep(0.04)
+        _press_keys("backspace")
+        time.sleep(0.04)
+        _paste_text(query, settle=0.18)
+        _press_keys("enter")
+        time.sleep(0.95)
+
+        played = self._play_netease_search_result_ocr(win_rect, query)
+        if played:
+            time.sleep(0.65)
+        verified = False
+        try:
+            refreshed = find_window(hint, timeout=0.6) or window
+            current_title = str(window_info(refreshed).get("name") or "")
+            verified = bool(_song_text(query) and _song_text(query) in _song_text(current_title))
+        except Exception:
+            verified = False
+        if not verified and played:
+            try:
+                peak = self._audio_peak(hint.get("processes", []), sample_seconds=0.32)
+                verified = peak > 0.004
+            except Exception:
+                verified = False
+
+        reply = (
+            f"已在网易云搜索并播放《{query}》。"
+            if (played and verified)
+            else (
+                f"已在网易云搜索《{query}》并尝试点击播放。"
+                if played
+                else f"已在网易云搜索框输入并搜索《{query}》，请在列表中确认播放。"
+            )
+        )
+        return {
+            "ok": True,
+            "verified": verified,
+            "label": f"网易云搜索《{query}》",
+            "message": reply,
+            "reply": reply,
+            "query": query,
+            "song": None,
+            "fallback": None,
+            "searchMethod": method,
+        }
+
     def _search_music(self, query: str, app: str | None) -> dict[str, Any]:
         target = app or self.music_app
         if _song_text(target) not in {"网易云音乐", "网易云", "cloudmusic", "neteasemusic"}:
             raise ActionError("search_music 当前只支持网易云音乐。")
         hint = self._ensure_music_app(app)
-        params = urllib.parse.urlencode(
-            {"s": query, "type": 1, "limit": 10, "offset": 0}
-        )
-        request = urllib.request.Request(
-            f"{NETEASE_SEARCH_ENDPOINT}?{params}",
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-                "Referer": "https://music.163.com/",
-            },
-        )
+        api_error: str | None = None
+        songs: list[dict[str, Any]] = []
         try:
-            with urllib.request.urlopen(request, timeout=7.0) as response:
-                payload = json.loads(response.read().decode("utf-8"))
+            songs = self._query_netease_songs(query)
         except Exception as exc:  # noqa: BLE001
-            return self._music_fallback(
-                query,
-                f"网易云搜索失败（{type(exc).__name__}），已改用浏览器搜索。",
-            )
-        result = payload.get("result") if isinstance(payload, dict) else None
-        songs = result.get("songs") if isinstance(result, dict) else None
-        if not isinstance(songs, list) or not songs:
-            return self._music_fallback(query, "网易云没有搜到这首歌，已改用浏览器搜索。")
-        chosen = _pick_song(query, songs)
-        if not chosen:
-            return self._music_fallback(query, "网易云没有找到可用歌曲，已改用浏览器搜索。")
-        song_id = str(chosen.get("id", ""))
-        if not song_id.isdigit():
-            return self._music_fallback(query, "网易云没有找到可用歌曲，已改用浏览器搜索。")
-        song_name = str(chosen.get("name") or query).strip()
-        artists = chosen.get("artists") or chosen.get("ar") or []
-        artist_names = [
-            str(item.get("name") or "").strip()
-            for item in artists
-            if isinstance(item, dict) and item.get("name")
-        ]
-        artist_text = "、".join(artist_names)
-        uri = f"orpheus://song/{song_id}/?autoplay=1"
-        try:
-            os.startfile(uri)
-        except Exception as exc:  # noqa: BLE001
-            raise ActionError(f"无法通过网易云打开这首歌：{type(exc).__name__}: {exc}") from exc
-        time.sleep(0.9)
-        verified = False
-        try:
-            window = find_window(hint, timeout=1.0)
-            if window is not None:
-                current_title = str(window_info(window).get("name") or "")
-                verified = bool(_song_text(song_name) and _song_text(song_name) in _song_text(current_title))
-        except Exception:
-            verified = False
-        title = f"《{song_name}》" + (f" - {artist_text}" if artist_text else "")
-        reply = f"已在网易云播放{title}。" + ("" if verified else "（请确认是否开始播放）")
-        return {
-            "ok": True,
-            "verified": verified,
-            "label": f"网易云播放{title}",
-            "message": reply,
-            "reply": reply,
-            "query": query,
-            "song": {"id": int(song_id), "name": song_name, "artists": artist_names},
-            "fallback": None,
-        }
+            api_error = type(exc).__name__
+
+        chosen = _pick_song(query, songs) if songs else None
+        if chosen:
+            song_id = str(chosen.get("id", ""))
+            if song_id.isdigit():
+                song_name = str(chosen.get("name") or query).strip()
+                artists = chosen.get("artists") or chosen.get("ar") or []
+                artist_names = [
+                    str(item.get("name") or "").strip()
+                    for item in artists
+                    if isinstance(item, dict) and item.get("name")
+                ]
+                artist_text = "、".join(artist_names)
+                uri = f"orpheus://song/{song_id}/?autoplay=1"
+                try:
+                    os.startfile(uri)
+                except Exception:
+                    uri = ""
+                if uri:
+                    time.sleep(0.9)
+                    verified = False
+                    try:
+                        window = find_window(hint, timeout=1.0)
+                        if window is not None:
+                            current_title = str(window_info(window).get("name") or "")
+                            verified = bool(
+                                _song_text(song_name)
+                                and _song_text(song_name) in _song_text(current_title)
+                            )
+                    except Exception:
+                        verified = False
+                    if verified:
+                        title = f"《{song_name}》" + (f" - {artist_text}" if artist_text else "")
+                        reply = f"已在网易云播放{title}。"
+                        return {
+                            "ok": True,
+                            "verified": True,
+                            "label": f"网易云播放{title}",
+                            "message": reply,
+                            "reply": reply,
+                            "query": query,
+                            "song": {"id": int(song_id), "name": song_name, "artists": artist_names},
+                            "fallback": None,
+                        }
+                    # If orpheus:// did not switch the live client track, fall through to
+                    # real mouse-hover in-app search so the NetEase search box works reliably.
+                    in_app = self._search_netease_in_app(hint, query)
+                    if in_app is not None:
+                        return in_app
+                    title = f"《{song_name}》" + (f" - {artist_text}" if artist_text else "")
+                    reply = f"已在网易云播放{title}。（请确认是否开始播放）"
+                    return {
+                        "ok": True,
+                        "verified": False,
+                        "label": f"网易云播放{title}",
+                        "message": reply,
+                        "reply": reply,
+                        "query": query,
+                        "song": {"id": int(song_id), "name": song_name, "artists": artist_names},
+                        "fallback": None,
+                    }
+
+        # Public API failed or returned no usable song: try direct in-app search first.
+        in_app = self._search_netease_in_app(hint, query)
+        if in_app is not None:
+            return in_app
+
+        reason = (
+            f"网易云搜索失败（{api_error}），已改用浏览器搜索。"
+            if api_error
+            else "网易云没有搜到这首歌，已改用浏览器搜索。"
+        )
+        return self._music_fallback(query, reason)
 
     def _music_fallback(self, query: str, prefix: str) -> dict[str, Any]:
         response = self._search_web(query, None)
@@ -951,14 +1310,14 @@ class ActionEngine:
         exact: bool = False,
         budget: float = 2.4,
     ) -> Any | None:
-        wanted = re.sub(r"\s+", "", name).lower()
+        wanted = re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(name or ""))).lower()
         if not wanted:
             return None
         wanted_type = (control_type or "").lower().removesuffix("control")
         candidates: list[tuple[int, Any]] = []
         for node in _iter_tree(root_window, max_nodes=600, max_depth=10, budget=budget):
             try:
-                node_name = re.sub(r"\s+", "", str(node.Name or "")).lower()
+                node_name = re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(node.Name or ""))).lower()
             except Exception:
                 continue
             if not node_name:
@@ -998,7 +1357,49 @@ class ActionEngine:
         candidates.sort(key=lambda item: item[0], reverse=True)
         return candidates[0][1]
 
-    def _activate_control(self, node: Any) -> str:
+    def _find_text_on_window_ocr(
+        self,
+        window: Any,
+        name: str,
+        *,
+        exact: bool = False,
+    ) -> dict[str, Any] | None:
+        win_rect = _window_visible_rect(window)
+        if win_rect is None:
+            return None
+        wanted = re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(name or ""))).lower()
+        if not wanted:
+            return None
+        items = _ocr_region(win_rect)
+        best: tuple[int, float, dict[str, Any]] | None = None
+        for item in items:
+            candidate = re.sub(r"\s+", "", unicodedata.normalize("NFKC", item["text"])).lower()
+            if not candidate:
+                continue
+            if exact:
+                if candidate != wanted:
+                    continue
+                prio = 100
+            else:
+                if candidate == wanted:
+                    prio = 100
+                elif wanted in candidate:
+                    prio = 70 - min(30, len(candidate) - len(wanted))
+                elif len(candidate) >= 2 and candidate in wanted:
+                    prio = 45
+                else:
+                    continue
+            row = (prio, item["score"], item)
+            if best is None or row[:2] > best[:2]:
+                best = row
+        return best[2] if best else None
+
+    def _activate_control(self, node: Any, *, prefer_hover_click: bool = False) -> str:
+        if prefer_hover_click:
+            left, top, width, height = _rect(node)
+            if width > 4 and height > 4 and left > -30000 and top > -30000:
+                self._hover_and_click(left + width // 2, top + height // 2, hover_s=0.14)
+                return "hover-click"
         auto = _uia()
         try:
             pattern = node.GetPattern(auto.PatternId.InvokePattern)
@@ -1051,17 +1452,39 @@ class ActionEngine:
             window = foreground_window()
         if window is None:
             raise ActionError("没有可操作的前台窗口。")
+        is_search = _is_search_control_name(name, control_type)
         node = self._find_ui_control(window, name, control_type=control_type, exact=exact)
-        if node is None:
-            raise ActionError(
-                f"没有在当前窗口找到「{name}」控件。请确认页面已打开，或应用是否支持界面自动化。"
-            )
-        how = self._activate_control(node)
-        return {
-            "ok": True,
-            "message": f"已{('调用' if how == 'invoke' else '点击')}「{name}」。" + self._result_note(),
-            "verified": False,
-        }
+        if node is not None:
+            how = self._activate_control(node, prefer_hover_click=is_search)
+            return {
+                "ok": True,
+                "message": f"已{('调用' if how == 'invoke' else '点击')}「{name}」。" + self._result_note(),
+                "verified": False,
+            }
+        # Visual OCR fallback for CEF / Electron / DirectUI windows without UIA trees.
+        ocr_hit = self._find_text_on_window_ocr(window, name, exact=exact)
+        if ocr_hit is not None:
+            self._hover_and_click(ocr_hit["cx"], ocr_hit["cy"], hover_s=0.16 if is_search else 0.10)
+            return {
+                "ok": True,
+                "message": f"已通过视觉识别悬停并点击「{ocr_hit['text']}」。" + self._result_note(),
+                "verified": False,
+            }
+        # NetEase search box fallback when user explicitly asks to click "搜索框" / "搜索".
+        info = window_info(window)
+        if is_search and info.get("process") == "cloudmusic.exe":
+            win_rect = _window_visible_rect(window)
+            if win_rect is not None:
+                sx, sy, _method = self._find_netease_search_box(window, win_rect)
+                self._hover_and_click(sx, sy, hover_s=0.16)
+                return {
+                    "ok": True,
+                    "message": "已将鼠标移入并点击网易云搜索框。" + self._result_note(),
+                    "verified": False,
+                }
+        raise ActionError(
+            f"没有在当前窗口找到「{name}」控件或文字。请确认目标可见且未被遮挡。"
+        )
 
     def _open_comments(self, app: str) -> dict[str, Any]:
         hint, _outcome = open_or_focus(self.resolver, app, wait_window=4.0)
@@ -1093,61 +1516,205 @@ class ActionEngine:
         return candidates
 
     def _tree_has_name(self, window: Any, text: str, budget: float = 1.6) -> bool:
-        wanted = re.sub(r"\s+", "", text).lower()
+        wanted = re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(text or ""))).lower()
         if not wanted:
             return False
         for node in _iter_tree(window, max_nodes=900, max_depth=12, budget=budget):
             try:
-                name = re.sub(r"\s+", "", str(node.Name or "")).lower()
+                name = re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(node.Name or ""))).lower()
             except Exception:
                 continue
             if wanted and wanted in name:
                 return True
         return False
 
+    @staticmethod
+    def _wechat_base_contact(contact: str) -> str:
+        raw = str(contact or "").strip()
+        stripped = re.sub(r"[（(]\d+[)）]\s*$", "", raw).strip()
+        return stripped or raw
+
+    @staticmethod
+    def _ocr_text_matches_contact(text: str, full_contact: str, base_contact: str) -> bool:
+        cand = re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(text or ""))).lower()
+        if not cand:
+            return False
+        cand_no_count = re.sub(r"\(\d+\)$", "", cand)
+        for target in (full_contact, base_contact):
+            needle = re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(target or ""))).lower()
+            if not needle:
+                continue
+            if cand == needle or cand_no_count == needle:
+                return True
+            if len(needle) >= 2 and needle in cand:
+                return True
+            if cand.endswith(("...", "…")):
+                prefix = cand.rstrip(".…")
+                if len(prefix) >= 3 and needle.startswith(prefix):
+                    return True
+        return False
+
+    def _wechat_header_has_contact_ocr(
+        self,
+        win_rect: tuple[int, int, int, int] | None,
+        full_contact: str,
+        base_contact: str,
+    ) -> bool:
+        if win_rect is None:
+            return False
+        left, top, right, bottom = win_rect
+        width = right - left
+        height = bottom - top
+        if width < 320 or height < 240:
+            return False
+        header_bbox = (
+            left + int(width * 0.28),
+            top,
+            right,
+            min(bottom, top + max(84, min(116, int(height * 0.16)))),
+        )
+        for item in _ocr_region(header_bbox):
+            if self._ocr_text_matches_contact(item["text"], full_contact, base_contact):
+                return True
+        return False
+
+    def _wechat_click_visible_chat_ocr(
+        self,
+        win_rect: tuple[int, int, int, int] | None,
+        full_contact: str,
+        base_contact: str,
+    ) -> bool:
+        """Click a matching chat directly in WeChat's left chat list when visible."""
+        if win_rect is None:
+            return False
+        left, top, right, bottom = win_rect
+        width = right - left
+        height = bottom - top
+        if width < 320 or height < 240:
+            return False
+        list_bbox = (
+            left + 44,
+            top + 48,
+            left + int(width * 0.44),
+            bottom - 12,
+        )
+        for item in _ocr_region(list_bbox):
+            if self._ocr_text_matches_contact(item["text"], full_contact, base_contact):
+                self._hover_and_click(item["cx"], item["cy"], hover_s=0.10, double=False)
+                return True
+        return False
+
+    def _wechat_focus_compose_box(self, window: Any, win_rect: tuple[int, int, int, int] | None) -> bool:
+        edits = self._edit_candidates(window)
+        if edits:
+            # Prefer bottom-right compose edit boxes over top-left search box.
+            chosen = edits[0][1]
+            if win_rect is not None:
+                left, top, right, bottom = win_rect
+                width = right - left
+                right_edits = []
+                for area, node in edits:
+                    nl, nt, nw, nh = _rect(node)
+                    if nl + nw // 2 >= left + int(width * 0.28) and nt >= top + 90:
+                        right_edits.append((area, node))
+                if right_edits:
+                    chosen = right_edits[0][1]
+            try:
+                chosen.Click(waitTime=0.08, simulateMove=False)
+                return True
+            except TypeError:
+                try:
+                    chosen.Click(waitTime=0.08)
+                    return True
+                except Exception:
+                    pass
+            except Exception:
+                pass
+            try:
+                chosen.SetFocus()
+                return True
+            except Exception:
+                pass
+
+        # WeChat 4.0 (Qt) often exposes no UIA EditControl; locate compose box visually.
+        if win_rect is None:
+            return False
+        left, top, right, bottom = win_rect
+        width = right - left
+        height = bottom - top
+        if width < 360 or height < 280:
+            return False
+        compose_bbox = (
+            left + int(width * 0.30),
+            top + int(height * 0.62),
+            right,
+            bottom,
+        )
+        send_hit = None
+        for item in _ocr_region(compose_bbox):
+            label = re.sub(r"\s+", "", item["text"]).lower()
+            if label in ("发送", "发送(s)", "发送（s）", "send") or label.startswith("发送("):
+                if item["cx"] >= left + int(width * 0.68) and item["cy"] >= bottom - 120:
+                    send_hit = item
+                    break
+        if send_hit is not None:
+            click_x = left + int(width * 0.56)
+            click_y = max(top + int(height * 0.68), send_hit["cy"] - 72)
+        else:
+            click_x = left + int(width * 0.58)
+            click_y = bottom - min(115, max(70, int(height * 0.14)))
+        self._hover_and_click(click_x, click_y, hover_s=0.08, double=False, duration=0.10)
+        return True
+
     def _wechat_reply(self, contact: str, message: str) -> dict[str, Any]:
-        hint, _outcome = open_or_focus(self.resolver, "微信", wait_window=4.0)
-        time.sleep(0.7)
+        hint, outcome = open_or_focus(self.resolver, "微信", wait_window=4.0)
+        time.sleep(0.35 if outcome == "focused" else 0.7)
         window = find_window(hint, timeout=1.2)
         if window is None:
             raise ActionError("没能找到微信窗口。请确认微信已经启动并登录。")
         focus_window(window, settle=0.25)
-        # Search for the contact: Ctrl+F is WeChat's global search shortcut.
-        _press_keys("ctrl+f")
-        time.sleep(0.25)
-        _paste_text(contact, settle=0.45)
-        time.sleep(0.25)
-        import pyautogui
-        pyautogui.press("enter")
-        time.sleep(0.85)
-        window = find_window(hint, timeout=0.8) or window
-        if not self._tree_has_name(window, contact):
+        win_rect = _window_visible_rect(window)
+        base_contact = self._wechat_base_contact(contact)
+
+        # Fast path 1: Chat is already open in the right-pane header.
+        chat_confirmed = self._wechat_header_has_contact_ocr(win_rect, contact, base_contact)
+
+        # Fast path 2: Contact/group is already visible in the left chat list.
+        if not chat_confirmed:
+            if self._wechat_click_visible_chat_ocr(win_rect, contact, base_contact):
+                time.sleep(0.45)
+                window = find_window(hint, timeout=0.6) or window
+                win_rect = _window_visible_rect(window) or win_rect
+                chat_confirmed = (
+                    self._wechat_header_has_contact_ocr(win_rect, contact, base_contact)
+                    or self._tree_has_name(window, base_contact)
+                )
+
+        # Standard path: WeChat global search (Ctrl+F) using stripped group name.
+        if not chat_confirmed:
+            _press_keys("ctrl+f")
+            time.sleep(0.25)
+            _paste_text(base_contact, settle=0.45)
+            time.sleep(0.25)
+            _press_keys("enter")
+            time.sleep(0.85)
+            window = find_window(hint, timeout=0.8) or window
+            win_rect = _window_visible_rect(window) or win_rect
+            chat_confirmed = (
+                self._tree_has_name(window, base_contact)
+                or self._wechat_header_has_contact_ocr(win_rect, contact, base_contact)
+            )
+
+        if not chat_confirmed:
             raise ActionError(
                 f"无法确认微信已打开与「{contact}」的聊天，所以没有发送消息。"
             )
-        edits = self._edit_candidates(window)
-        if not edits:
+        if not self._wechat_focus_compose_box(window, win_rect):
             raise ActionError("已打开微信搜索，但没有可靠地找到聊天输入框，因此没有发送消息。")
-        input_node = edits[0][1]
-        try:
-            input_node.Click(waitTime=0.08, simulateMove=False)
-        except TypeError:
-            try:
-                input_node.Click(waitTime=0.08)
-            except Exception:
-                try:
-                    input_node.SetFocus()
-                except Exception:
-                    pass
-        except Exception:
-            try:
-                input_node.SetFocus()
-            except Exception:
-                pass
         time.sleep(0.15)
         _paste_text(message, settle=0.25)
-        time.sleep(0.2)
-        pyautogui.press("enter")
+        time.sleep(0.18)
+        _press_keys("enter")
         time.sleep(0.25)
         return {
             "ok": True,
@@ -1157,10 +1724,23 @@ class ActionEngine:
 
     # --------------------------------------------------------------- context
 
-    def _collect_context(self) -> dict[str, Any]:
-        window = foreground_window()
+    def _collect_context(self, app: str | None = None) -> dict[str, Any]:
+        window = None
+        resolved_target: str | None = None
+        if app and str(app).strip():
+            try:
+                hint = self.resolver.resolve(str(app).strip())
+                window = find_window(hint, timeout=0.25)
+                if window is not None:
+                    resolved_target = str(hint.get("name") or app).strip()
+            except Exception:
+                window = None
+        used_foreground = False
         if window is None:
-            return {"ok": True, "active": None, "elements": [], "at": int(time.time() * 1000)}
+            window = foreground_window()
+            used_foreground = True
+        if window is None:
+            return {"ok": True, "active": None, "elements": [], "targetApp": resolved_target, "at": int(time.time() * 1000)}
         info = window_info(window)
         music_processes: set[str] = set()
         try:
@@ -1184,22 +1764,24 @@ class ActionEngine:
                     "hwnd": info["hwnd"],
                 },
                 "elements": [],
+                "targetApp": resolved_target,
                 "filtered": "media-app",
                 "at": int(time.time() * 1000),
             }
         elements: list[dict[str, str]] = []
-        focused = None
-        try:
-            auto = _uia()
-            focused = auto.GetForegroundControl()
-        except Exception:
-            focused = None
         focused_name = ""
-        if focused is not None:
+        if used_foreground:
+            focused = None
             try:
-                focused_name = str(focused.Name or "")[:120]
+                auto = _uia()
+                focused = auto.GetForegroundControl()
             except Exception:
-                focused_name = ""
+                focused = None
+            if focused is not None:
+                try:
+                    focused_name = str(focused.Name or "")[:120]
+                except Exception:
+                    focused_name = ""
         deadline = time.monotonic() + 0.55
         count = 0
         for node in _iter_tree(window, max_nodes=260, max_depth=6, budget=0.55):
@@ -1229,6 +1811,16 @@ class ActionEngine:
         # Keep the focused control visible in the bounded snippet.
         if focused_name and not any(item["name"] == focused_name for item in elements[:1]):
             elements.insert(0, {"type": "Focused", "name": focused_name})
+        # When UIA returns sparse nodes (typical of CEF / Electron / Qt WeChat 4.0),
+        # enrich context with local OCR text labels so the planner sees visible UI items.
+        ocr_threshold = 12 if process_name in ("weixin.exe", "wechat.exe") else 5
+        if len(elements) <= ocr_threshold:
+            win_rect = _window_visible_rect(window)
+            if win_rect is not None:
+                for hit in _ocr_region(win_rect)[:24]:
+                    label = hit["text"][:100]
+                    if label and not any(item["name"] == label for item in elements):
+                        elements.append({"type": "OcrText", "name": label})
         return {
             "ok": True,
             "active": {
@@ -1238,5 +1830,6 @@ class ActionEngine:
                 "hwnd": info["hwnd"],
             },
             "elements": elements[:30],
+            "targetApp": resolved_target,
             "at": int(time.time() * 1000),
         }

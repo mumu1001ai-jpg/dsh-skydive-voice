@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 
 import {
-  buildLLMMemoryContext, formatFacts, formatHistory, isAmbiguousWechatContact, parseMemoryDirective, resolveMemoryUse, safeToRepeat,
+  buildLLMMemoryContext, canonicalProgramTag, extractSessionUpdate, formatFacts, formatHistory,
+  isAmbiguousWechatContact, parseMemoryDirective, parseProgramTagDirective, resolveMemoryUse, safeToRepeat,
 } from '../lib/memory.js'
 
 const now = Date.now()
@@ -120,5 +121,89 @@ assert.match(formatFacts(memory.facts), /网易云音乐/u)
 assert.match(formatFacts([]), /还没有/u)
 assert.match(formatHistory(memory.turns, 'recent'), /杭州今天的天气/u)
 assert.match(formatHistory([], 'recent'), /没有找到/u)
+
+// Sticky programTag & multi-turn session context --------------------------
+assert.equal(canonicalProgramTag('网易云'), '网易云音乐')
+assert.equal(canonicalProgramTag('微信'), '微信')
+assert.equal(canonicalProgramTag('chrome'), 'Google Chrome')
+assert.deepEqual(parseProgramTagDirective('切换程序标签到微信'), { kind: 'setProgramTag', app: '微信' })
+assert.deepEqual(parseProgramTagDirective('锁定程序标签网易云'), { kind: 'setProgramTag', app: '网易云音乐' })
+assert.deepEqual(parseProgramTagDirective('清除程序标签'), { kind: 'clearProgramTag' })
+assert.deepEqual(parseProgramTagDirective('取消程序标签'), { kind: 'clearProgramTag' })
+assert.equal(parseProgramTagDirective('打开浏览器'), null)
+
+// Reproduce user screenshot: Turn 1 observes "今晚打游戏(7)" in WeChat -> Turn 2 replies directly.
+const sessionAfterTurn1 = extractSessionUpdate(
+  { text: '今晚打游戏', reply: '当前在微信，已经看到“今晚打游戏(7)”这个群，需要我点击打开吗？' },
+  [],
+  { programTag: '微信', target: null, pendingAction: null, updatedAt: now - 1000 },
+  now,
+)
+assert.equal(sessionAfterTurn1.programTag, '微信')
+assert.equal(sessionAfterTurn1.target, '今晚打游戏(7)')
+assert.equal(sessionAfterTurn1.pendingAction?.kind, 'ui_click')
+assert.equal(sessionAfterTurn1.pendingAction?.target, '今晚打游戏(7)')
+
+const followUpReply = resolveMemoryUse('回复这个回复是我用 AI 自己识别的', { turns: [] }, sessionAfterTurn1)
+assert.equal(followUpReply?.type, 'plan')
+assert.equal(followUpReply?.planSource, 'memory')
+assert.deepEqual(followUpReply?.plan?.actions, [
+  { type: 'wechat_reply', contact: '今晚打游戏(7)', message: '这个回复是我用 AI 自己识别的' },
+])
+
+const followUpSay = resolveMemoryUse('回复说我五分钟后到', { turns: [] }, sessionAfterTurn1)
+assert.deepEqual(followUpSay?.plan?.actions, [
+  { type: 'wechat_reply', contact: '今晚打游戏(7)', message: '我五分钟后到' },
+])
+
+const followUpGroup = resolveMemoryUse('给群里说今晚八点开黑', { turns: [] }, sessionAfterTurn1)
+assert.deepEqual(followUpGroup?.plan?.actions, [
+  { type: 'wechat_reply', contact: '今晚打游戏(7)', message: '今晚八点开黑' },
+])
+
+const confirmOpen = resolveMemoryUse('好', { turns: [] }, sessionAfterTurn1)
+assert.equal(confirmOpen?.type, 'plan')
+assert.deepEqual(confirmOpen?.plan?.actions, [
+  { type: 'focus_app', app: '微信' },
+  { type: 'ui_click', app: '微信', name: '今晚打游戏(7)' },
+])
+
+// Guard against false-positive hijacking on unrelated phrases or other contacts.
+assert.equal(resolveMemoryUse('说明一下当前画面', { turns: [] }, sessionAfterTurn1), null)
+assert.equal(resolveMemoryUse('发送邮件给老板', { turns: [] }, sessionAfterTurn1), null)
+assert.equal(resolveMemoryUse('回复张三：你好', { turns: [] }, sessionAfterTurn1), null)
+
+// Non-app actions preserve sticky programTag; explicit app switch updates it & clears old target.
+const afterVolume = extractSessionUpdate(
+  { text: '调大音量', reply: '好，调大音量。' },
+  [{ type: 'media', key: 'volumeup', ok: true }],
+  sessionAfterTurn1,
+  now + 1000,
+)
+assert.equal(afterVolume.programTag, '微信')
+assert.equal(afterVolume.target, '今晚打游戏(7)')
+
+const afterBrowser = extractSessionUpdate(
+  { text: '打开浏览器', reply: '好，打开浏览器。' },
+  [{ type: 'open_app', app: '浏览器', ok: true }],
+  afterVolume,
+  now + 2000,
+)
+assert.equal(afterBrowser.programTag, '浏览器')
+assert.equal(afterBrowser.target, null)
+assert.equal(afterBrowser.pendingAction, null)
+
+const afterNetease = extractSessionUpdate(
+  { text: '打开网易云', reply: '好，打开网易云。' },
+  [{ type: 'open_app', app: '网易云', ok: true }],
+  afterBrowser,
+  now + 3000,
+)
+assert.equal(afterNetease.programTag, '网易云音乐')
+
+const llmSessionCtx = buildLLMMemoryContext('发消息', { turns: [], facts: [] }, sessionAfterTurn1)
+assert.equal(llmSessionCtx.used, true)
+assert.equal(llmSessionCtx.context.activeSession.programTag, '微信')
+assert.equal(llmSessionCtx.context.activeSession.target, '今晚打游戏(7)')
 
 console.log('memory tests passed')

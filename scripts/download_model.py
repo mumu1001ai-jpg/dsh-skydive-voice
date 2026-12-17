@@ -119,27 +119,80 @@ def fetch_model(name: str, destination_root: Path, *, force: bool) -> None:
     print(f"model ready: {destination}")
 
 
+LLM_MODELS = {
+    "qwen3-asr-1.7b-q8": {
+        "label": "Qwen3-ASR-1.7B (Q8_0 + Audio BF16 GGUF, ~2.6 GB, ~3.0 GB VRAM)",
+        "dir": "Qwen3-ASR-1.7B-Q8",
+        "repo": "ggml-org/Qwen3-ASR-1.7B-GGUF",
+        "files": ("mmproj-Qwen3-ASR-1.7B-BF16.gguf", "Qwen3-ASR-1.7B-Q8_0.gguf"),
+    },
+    "qwen3-asr-0.6b": {
+        "label": "Qwen3-ASR-0.6B (Q8_0 + Audio BF16 GGUF, ~1.1 GB, ~1.3 GB VRAM)",
+        "dir": "Qwen3-ASR-0.6B",
+        "repo": "ggml-org/Qwen3-ASR-0.6B-GGUF",
+        "files": ("mmproj-Qwen3-ASR-0.6B-BF16.gguf", "Qwen3-ASR-0.6B-Q8_0.gguf"),
+    },
+    "glm-asr-nano-2512-q8": {
+        "label": "GLM-ASR-Nano-2512 (Audio FP16 + LLM Q8_0 GGUF, ~2.8 GB, ~3.1 GB VRAM)",
+        "dir": "GLM-ASR-Nano-2512-Q8",
+        "repo": "Mungert/GLM-ASR-Nano-2512-GGUF",
+        "files": ("GLM-ASR-Nano-2512-f16.mmproj", "GLM-ASR-Nano-2512-q8_0.gguf"),
+    },
+}
+
+
+def fetch_llm_model(name: str, destination_root: Path, *, force: bool) -> None:
+    spec = LLM_MODELS[name]
+    destination = (destination_root / spec["dir"]).resolve()
+    destination.mkdir(parents=True, exist_ok=True)
+    for filename in spec["files"]:
+        target = destination / filename
+        if target.is_file() and target.stat().st_size > 10 * 1024 * 1024 and not force:
+            print(f"file already present: {target}")
+            continue
+        print(f"downloading {spec['repo']}/{filename} -> {destination}", flush=True)
+        try:
+            from modelscope.hub.file_download import model_file_download
+            model_file_download(model_id=spec["repo"], file_path=filename, local_dir=str(destination))
+            continue
+        except Exception as exc:
+            print(f"ModelScope fallback ({exc}); trying HuggingFace ...", flush=True)
+        from huggingface_hub import hf_hub_download
+        hf_hub_download(repo_id=spec["repo"], filename=filename, local_dir=str(destination))
+    print(f"model ready: {destination}")
+
+
 def main(argv: list[str] | None = None) -> int:
     here = Path(__file__).resolve().parent
+    all_names = list(MODELS) + list(LLM_MODELS)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--models",
         default="all",
-        help="all, or a comma-separated list of: " + ", ".join(MODELS),
+        help="all (built-in X-ASR), llm (3 GPU LLM-ASR models), or comma-separated: " + ", ".join(all_names),
     )
     parser.add_argument("--dest", default=str(here.parent / "models"),
-                        help="directory that contains the per-model subdirectories (default: plugin models/)")
+                        help="directory that contains the per-model subdirectories (default: plugin models/; use D:\\voicellm for LLM-ASR)")
     parser.add_argument("--force", action="store_true", help="download again even if files are present")
     args = parser.parse_args(argv)
 
-    requested = list(MODELS) if args.models == "all" else [item.strip() for item in args.models.split(",") if item.strip()]
-    unknown = [item for item in requested if item not in MODELS]
+    if args.models == "all":
+        requested = list(MODELS)
+    elif args.models == "llm":
+        requested = list(LLM_MODELS)
+    else:
+        requested = [item.strip() for item in args.models.split(",") if item.strip()]
+    unknown = [item for item in requested if item not in MODELS and item not in LLM_MODELS]
     if unknown:
         parser.error(f"unknown model(s): {', '.join(unknown)}")
     destination_root = Path(args.dest).resolve()
     for name in requested:
-        print(f"\n=== {name}: {MODELS[name]['label']} ===", flush=True)
-        fetch_model(name, destination_root, force=args.force)
+        if name in LLM_MODELS:
+            print(f"\n=== {name}: {LLM_MODELS[name]['label']} ===", flush=True)
+            fetch_llm_model(name, destination_root, force=args.force)
+        else:
+            print(f"\n=== {name}: {MODELS[name]['label']} ===", flush=True)
+            fetch_model(name, destination_root, force=args.force)
     return 0
 
 

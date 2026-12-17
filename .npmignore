@@ -1,0 +1,13 @@
+# Keep generated/local files out of the npm tarball (the package "files" field
+# is an allowlist, so exclusions here only trim directories it already includes).
+models/
+tests/
+**/__pycache__/
+*.py[cod]
+*.tgz
+*.zip
+.git/
+.gitignore
+.npmignore
+.npmrc
+npm.txt

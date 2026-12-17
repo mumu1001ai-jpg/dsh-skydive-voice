@@ -35,19 +35,27 @@ KNOWN_APPS: dict[str, dict[str, Any]] = {
             r"C:\Program Files (x86)\NetEase\CloudMusic\cloudmusic.exe",
             r"C:\Program Files\NetEase\CloudMusic\cloudmusic.exe",
         ],
+        "launch_args": ["--force-renderer-accessibility"],
         "shortcut_names": ["网易云音乐", "网易云"],
         "titles": ["网易云音乐", "cloudmusic"],
     },
     "QQ音乐": {
         "processes": ["qqmusic.exe"],
         "exe_names": ["QQMusic.exe"],
-        "shortcut_names": ["QQ音乐"],
+        "shortcut_names": ["QQ音乐", "QQMusic"],
         "titles": ["QQ音乐"],
     },
     "微信": {
         "processes": ["weixin.exe", "wechat.exe"],
         "exe_names": ["Weixin.exe", "WeChat.exe"],
-        "shortcut_names": ["微信"],
+        "paths": [
+            r"C:\Program Files\Tencent\Weixin\Weixin.exe",
+            r"C:\Program Files (x86)\Tencent\WeChat\WeChat.exe",
+            r"C:\Program Files\Tencent\WeChat\WeChat.exe",
+            r"D:\Program Files\Tencent\WeChat\WeChat.exe",
+            r"D:\Program Files (x86)\Tencent\WeChat\WeChat.exe",
+        ],
+        "shortcut_names": ["微信", "WeChat", "Weixin"],
         "titles": ["微信", "Weixin", "WeChat"],
     },
     "QQ": {
@@ -226,6 +234,7 @@ def _boot_app_hint(name: str, entry: dict[str, Any]) -> dict[str, Any]:
         "processes": [p.lower() for p in entry.get("processes", [])],
         "exe_names": [p.lower() for p in entry.get("exe_names", [])],
         "paths": list(entry.get("paths", [])),
+        "launch_args": list(entry.get("launch_args", [])),
         "shortcut_names": list(entry.get("shortcut_names", [])) or [name],
         "titles": list(entry.get("titles", [])) or [name],
         "class_names": [c.lower() for c in entry.get("class_names", [])],
@@ -318,6 +327,23 @@ class AppResolver:
                 continue
         return {}
 
+    @staticmethod
+    def _clean_shortcut_label(stem: str) -> str:
+        text = re.sub(r"\s*[-–—]\s*(?:快捷方式|Shortcut)\s*$", "", str(stem or ""), flags=re.IGNORECASE).strip()
+        text = re.sub(r"\.exe$", "", text, flags=re.IGNORECASE).strip()
+        return text or str(stem or "").strip()
+
+    @staticmethod
+    def _desktop_dirs() -> list[Path]:
+        dirs: list[Path] = []
+        userprofile = os.environ.get("USERPROFILE")
+        if userprofile:
+            dirs.append(Path(userprofile) / "Desktop")
+        public = os.environ.get("PUBLIC")
+        if public:
+            dirs.append(Path(public) / "Desktop")
+        return [d for d in dirs if d.is_dir()]
+
     def _get_shortcuts(self) -> list[tuple[str, str]]:
         with self._lock:
             if self._shortcuts is not None:
@@ -334,11 +360,57 @@ class AppResolver:
                     for dirpath, _dirs, files in os.walk(root):
                         for filename in files:
                             if filename.lower().endswith(".lnk"):
-                                found.append((filename[:-4], os.path.join(dirpath, filename)))
+                                found.append((self._clean_shortcut_label(filename[:-4]), os.path.join(dirpath, filename)))
+                except OSError:
+                    continue
+            # Also scan top-level Desktop shortcuts (.lnk / .url) so Desktop-only apps
+            # such as WeChat / QQMusic / Steam are found reliably.
+            for desktop in self._desktop_dirs():
+                try:
+                    for item in desktop.iterdir():
+                        if not item.is_file():
+                            continue
+                        low = item.name.lower()
+                        if low.endswith((".lnk", ".url")):
+                            found.append((self._clean_shortcut_label(item.stem), str(item)))
                 except OSError:
                     continue
             self._shortcuts = found
             return found
+
+    def _resolve_desktop_file(self, raw_name: str) -> dict[str, Any] | None:
+        match = re.match(r"^(?:桌面上的|桌面里的|桌面的|桌面上|桌面)\s*(.+)$", raw_name.strip())
+        if not match:
+            return None
+        wanted = match.group(1).strip()
+        if not wanted:
+            return None
+        best: tuple[int, str, str] | None = None
+        for desktop in self._desktop_dirs():
+            try:
+                for item in desktop.iterdir():
+                    if not item.is_file():
+                        continue
+                    if _excluded(item.stem, wanted):
+                        continue
+                    score = max(_score(item.stem, wanted), _score(item.name, wanted))
+                    if score < 60:
+                        continue
+                    if best is None or score > best[0]:
+                        best = (score, item.name, str(item))
+            except OSError:
+                continue
+        if best is None:
+            return None
+        _score_val, filename, full_path = best
+        return {
+            "name": filename,
+            "processes": [],
+            "titles": [Path(filename).stem, filename],
+            "class_names": [],
+            "shortcut_names": [filename],
+            "launch": {"kind": "file", "target": full_path},
+        }
 
     def _get_registry(self) -> list[dict[str, str]]:
         with self._lock:
@@ -451,7 +523,12 @@ class AppResolver:
                 self._complete_hint(hint, known_name)
                 return hint
 
-        # Start Menu shortcuts.
+        # Desktop files explicitly requested by user ("桌面的贪吃蛇", "桌面上的xxx").
+        desktop_file = self._resolve_desktop_file(name)
+        if desktop_file is not None:
+            return desktop_file
+
+        # Start Menu & Desktop shortcuts.
         best: tuple[int, str, str] | None = None
         for display, path in self._get_shortcuts():
             if _excluded(display, name):
@@ -778,16 +855,17 @@ class AppResolver:
         if kind == "uri":
             os.startfile(target)
             return "launch"
-        if kind == "shortcut":
+        if kind in ("shortcut", "file"):
             if not os.path.isfile(target):
-                raise AppNotFound(f"快捷方式不存在：{target}")
+                raise AppNotFound(f"文件或快捷方式不存在：{target}")
             os.startfile(target)
             return "launch"
         if kind == "exe":
             if not _looks_like_exe(target):
                 raise AppNotFound(f"可执行文件不存在：{target}")
+            launch_args = [str(arg) for arg in (hint.get("launch_args") or []) if arg]
             subprocess.Popen(
-                [target],
+                [target, *launch_args],
                 cwd=os.path.dirname(target) or None,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
@@ -900,7 +978,7 @@ def find_window(hint: dict[str, Any], timeout: float = 0.0) -> Any | None:
                 continue
             if info["name"] in ("Program Manager", "任务栏"):
                 continue
-            if info["area"] <= 0 and info["class_name"] not in class_names:
+            if info["area"] <= 0 and info["class_name"] not in class_names and not (processes and info["process"] in processes):
                 continue
             score = 0
             if processes and info["process"] in processes:
@@ -915,7 +993,7 @@ def find_window(hint: dict[str, Any], timeout: float = 0.0) -> Any | None:
             if info["hwnd"] and info["hwnd"] == foreground_hwnd:
                 score += 5
             if info["area"] > 0:
-                score += 1
+                score += 10
             candidates.append((score, info["area"], window))
         if candidates:
             candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
@@ -942,6 +1020,20 @@ def focus_window(window: Any, settle: float = 0.25) -> bool:
     try:
         import ctypes
         user32 = ctypes.windll.user32
+        hwnd_ptr = ctypes.c_void_p(hwnd)
+        rect = window_rect_basic(hwnd)
+        hidden_or_minimized = bool(
+            user32.IsIconic(hwnd_ptr)
+            or rect is None
+            or (rect[2] - rect[0]) <= 0
+            or (rect[3] - rect[1]) <= 0
+            or rect[0] <= -30000
+            or rect[1] <= -30000
+        )
+        if hidden_or_minimized:
+            user32.ShowWindow(hwnd_ptr, 9)  # SW_RESTORE
+            user32.ShowWindow(hwnd_ptr, 5)  # SW_SHOW
+            time.sleep(0.12)
         if user32.GetForegroundWindow() != hwnd:
             # Briefly injecting an Alt press makes Windows accept
             # SetForegroundWindow from a background automation process.
@@ -954,7 +1046,11 @@ def focus_window(window: Any, settle: float = 0.25) -> bool:
                 window.SetActive(waitTime=0.12)
             except Exception:
                 pass
-            user32.SetForegroundWindow(ctypes.c_void_p(hwnd))
+            try:
+                user32.BringWindowToTop(hwnd_ptr)
+            except Exception:
+                pass
+            user32.SetForegroundWindow(hwnd_ptr)
         time.sleep(settle)
         return bool(user32.GetForegroundWindow() == hwnd)
     except Exception:
@@ -1101,7 +1197,11 @@ def open_or_focus(resolver: AppResolver, app_name: str, *, wait_window: float = 
     existing_window = find_window(hint, timeout=0.0)
     if existing_window is not None and not hint.get("homepage"):
         focus_window(existing_window, settle=0.15)
-        return hint, "focused"
+        hwnd = _safe_hwnd(existing_window)
+        rect = window_rect_basic(hwnd) if hwnd else None
+        visible_now = bool(rect and (rect[2] - rect[0]) > 20 and (rect[3] - rect[1]) > 20 and rect[0] > -30000)
+        if visible_now or not hint.get("launch"):
+            return hint, "focused"
     if not hint.get("launch"):
         raise AppNotFound(
             f"找不到「{hint.get('name', app_name)}」的启动方式。请先安装它，或在 apps.json 里配置启动路径。"

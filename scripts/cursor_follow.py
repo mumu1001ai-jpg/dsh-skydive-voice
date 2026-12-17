@@ -50,6 +50,14 @@ class WindowCursorFollower:
         self._moves = 0
         self._last_move_at: float | None = None
         self._last_error: str | None = None
+        self._pause_until: float = 0.0
+
+    def pause_for(self, seconds: float) -> None:
+        """Temporarily suspend automatic pointer moves during scripted clicks."""
+        with self._lock:
+            self._pause_until = max(self._pause_until, time.monotonic() + max(0.0, float(seconds)))
+            self._last_hwnd = None
+            self._last_geometry = None
 
     @property
     def enabled(self) -> bool:
@@ -101,7 +109,8 @@ class WindowCursorFollower:
     def _tick(self) -> None:
         with self._lock:
             enabled = self._enabled
-        if not enabled:
+            paused = time.monotonic() < self._pause_until
+        if not enabled or paused:
             self._reset_tracking()
             return
         hwnd = foreground_hwnd_basic()

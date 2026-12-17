@@ -62,6 +62,50 @@ assert.equal(tagPlan.actions[0].type, 'search_web')
 tagPlan = planWithRules('打开记事本', { tag: neteaseTag })
 assert.equal(tagPlan.actions[0].type, 'open_app')
 
+// Explicit NetEase song search/play works even when NetEase is NOT foreground,
+// including LLM-ASR punctuation like commas and 《》 brackets.
+let explicitSong = planWithRules('打开网易云音乐，搜索《稻花香》。')
+assert.equal(explicitSong.rule, 'netease-explicit-search')
+assert.deepEqual(explicitSong.actions, [{ type: 'search_music', query: '稻花香', app: '网易云音乐' }])
+explicitSong = planWithRules('网易云播放青花瓷')
+assert.equal(explicitSong.rule, 'netease-explicit-search')
+assert.deepEqual(explicitSong.actions, [{ type: 'search_music', query: '青花瓷', app: '网易云音乐' }])
+explicitSong = planWithRules('打开网易云音乐，播放音乐。')
+assert.equal(explicitSong.rule, 'music-play')
+assert.deepEqual(explicitSong.actions, [{ type: 'play_music', app: '网易云音乐' }])
+
+// Sticky programTag takes precedence over transient "未识别" foreground tag.
+const lockedNetease = planWithRules('搜索青花瓷', {
+  tag: { name: '未识别', recognized: false },
+  programTag: { name: '网易云音乐', locked: true },
+})
+assert.equal(lockedNetease.rule, 'netease-search')
+assert.deepEqual(lockedNetease.actions, [{ type: 'search_music', query: '青花瓷', app: '网易云音乐' }])
+
+const lockedWechatSwitch = planWithRules('切换到今晚打游戏的群', {
+  tag: { name: '未识别', recognized: false },
+  programTag: { name: '微信', locked: true },
+})
+assert.equal(lockedWechatSwitch.rule, 'wechat-switch-chat')
+assert.deepEqual(lockedWechatSwitch.actions, [
+  { type: 'focus_app', app: '微信' },
+  { type: 'ui_click', app: '微信', name: '今晚打游戏' },
+])
+
+const switchOutToBrowser = planWithRules('打开浏览器', {
+  tag: { name: '未识别', recognized: false },
+  programTag: { name: '微信', locked: true },
+})
+assert.equal(switchOutToBrowser.rule, 'open-app')
+assert.deepEqual(switchOutToBrowser.actions, [{ type: 'open_app', app: '浏览器' }])
+
+const switchOutToNetease = planWithRules('打开网易云', {
+  tag: { name: '未识别', recognized: false },
+  programTag: { name: '微信', locked: true },
+})
+assert.equal(switchOutToNetease.rule, 'open-app')
+assert.deepEqual(switchOutToNetease.actions, [{ type: 'open_app', app: '网易云' }])
+
 const llm = parseLLMPlan('```json\n{"speak":"好","actions":[{"type":"open_app","app":"记事本"},{"type":"wait","ms":900},{"type":"press_key","keys":"ctrl+l"}]}\n```')
 assert.equal(llm.speak, '好')
 assert.equal(llm.actions.length, 3)
