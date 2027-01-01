@@ -159,7 +159,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 
 ## 环境与文件
 
-- Windows 10/11 x64、DSH `0.3.0-rc.2` 或更新（已在 `0.3.0-rc.3` 测试）、Python 3.11+（已在 Python 3.13 测试）。
+- Windows 10/11 x64、DSH `0.3.0-rc.2` 至 `0.4.x`（`engines.dsh`：`^0.3.0-rc.2 || ^0.4.0-rc.2`；已在 `0.4.0-rc.2` 测试）、Python 3.11+（已在 Python 3.13 测试）。
 - 识别模型由 `scripts/setup.ps1` 下载到 `models/`（三组共约 490 MiB，X-ASR Zipformer，int8，Apache-2.0）；Git/npm 包内不包含这些模型文件：
   - `models/x-asr-160ms-zh-en-int8/`：160 ms 流式；
   - `models/x-asr-480ms-zh-en-int8/`：480 ms 流式；
