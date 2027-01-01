@@ -34,7 +34,7 @@ import {
 export const name = 'skydive-voice'
 export const inject = ['tools', 'systemPrompt', 'webServer']
 
-const VERSION = '0.1.3'
+const VERSION = '0.1.4'
 const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url))
 const SERVICE_SCRIPT = join(PLUGIN_DIR, 'scripts', 'skydive_service.py')
 

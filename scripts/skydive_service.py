@@ -52,7 +52,7 @@ from llm_asr import (
 )
 
 SERVICE_NAME = "skydive-voice"
-SERVICE_VERSION = "0.1.3"
+SERVICE_VERSION = "0.1.4"
 SAMPLE_RATE = 16000
 BLOCK_SAMPLES = 800  # 50 ms capture frames; the selected model uses 160/480 ms chunks.
 MEDIA_SAMPLE_INTERVAL_SECONDS = 0.8

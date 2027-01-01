@@ -1,6 +1,6 @@
 {
   "name": "dsh-skydive-voice",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Skydive-style Windows voice control with selectable local X-ASR models, acoustic media-source isolation (WASAPI loopback plus WebRTC AEC), foreground current-tag music routing, a window-following cursor, long-term conversational memory, service lifecycle, speech-text overlay, and rule or DSH-model Windows actions.",
   "license": "MIT",
   "author": "mumu1001ai-jpg",
@@ -52,7 +52,7 @@
     "check": "node --check index.js && node --check client.js && node --check lib/planner.js"
   },
   "engines": {
-    "dsh": "^0.3.0-rc.2 || ^0.4.0-rc.2"
+    "dsh": "*"
   },
   "dsh": {
     "bundle": {
